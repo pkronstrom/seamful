@@ -1,0 +1,2 @@
+-- The tables this part keeps. Applied when the database is opened.
+-- Changing this file changes the agreed shape: run `seamful agree`.

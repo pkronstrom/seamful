@@ -1,0 +1,27 @@
+# Offline copy of the bank `python` recipe: no deps operation, pytest from the running interpreter.
+name = "pylang"
+role = "language"
+
+[params]
+package = { about = "the import name of the package" }
+
+[[scaffold]]
+op = "files"
+from = "templates/"
+
+[commands]
+test = ["python", "-m", "pytest", "-q"]
+
+[layout]
+language = "python"
+module_root = "src/{package}"
+use_tests = "tests/uses"
+tests = "tests"
+dependencies = "pyproject.toml:project.dependencies"
+entry_points = "pyproject.toml:project.scripts"
+always_used = []  # distributions that are never imported by name
+
+[[shape]]
+name = "interfaces"
+file = "interfaces.txt"
+produce = "builtin:python-interfaces"

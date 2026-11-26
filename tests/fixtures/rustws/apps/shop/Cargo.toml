@@ -1,0 +1,17 @@
+[package]
+name = "shop"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "shopd"
+path = "src/main.rs"
+
+[dependencies]
+store = { path = "../../crates/store" }
+report-kit = { path = "../../crates/report-kit" }
+tokio = "1"
+axum = "0.8"
+
+[dev-dependencies]
+tempfile = "3"

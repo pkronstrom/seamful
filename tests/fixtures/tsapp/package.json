@@ -1,0 +1,7 @@
+{
+  "name": "shop",
+  "bin": { "shop": "./dist/cli.js" },
+  "main": "dist/index.js",
+  "scripts": { "test": "node --test" },
+  "dependencies": { "express": "^4.0.0", "left-pad": "^1.0.0" }
+}

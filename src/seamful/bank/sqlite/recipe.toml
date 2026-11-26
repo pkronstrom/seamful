@@ -1,0 +1,16 @@
+name = "sqlite"
+role = "capability"
+provides = ["sql-store"]
+needs = ["python"]
+
+[params]
+module = { about = "the part that owns the database, as named in the bones" }
+
+[[scaffold]]
+op = "files"
+from = "templates/"
+
+[[shape]]
+name = "schema"
+file = "schema.sql"
+produce = "builtin:file:src/{package}/{module}.sql"

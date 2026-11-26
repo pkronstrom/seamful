@@ -1,0 +1,551 @@
+/* Colour says three things and nothing else: fits, does not fit, chosen. Each is also
+   said by a sign or a weight, never by colour alone. */
+:root {
+  color-scheme: light dark;
+  --ground: #eef1f0;
+  --sheet: #fbfcfc;
+  --ink: #172024;
+  --soft: #55646b;
+  --hair: #c3ccce;
+  --quiet: #9aa7ab;
+  --rule: #e2ebe8;
+  --rule-edge: #6f918a;
+  --well: #f4f8f7;
+  --good: #14694c;
+  --bad: #b8350b;
+  --bad-wash: #fbe9e1;
+  --pick: #1b4fd0;
+  --pick-wash: #e3ebfd;
+  --text: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #131719;
+    --sheet: #1b2124;
+    --ink: #e7edef;
+    --soft: #9eabb0;
+    --hair: #364247;
+    --quiet: #5d6b71;
+    --rule: #1c2b29;
+    --rule-edge: #5f9388;
+    --well: #17201f;
+    --good: #62d1a6;
+    --bad: #ff9166;
+    --bad-wash: #3a1f15;
+    --pick: #8fb1ff;
+    --pick-wash: #1c2a4d;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 14px/1.45 var(--text);
+}
+.mono,
+code {
+  font-family: var(--mono);
+  font-size: 0.93em;
+}
+.quiet {
+  color: var(--soft);
+}
+:focus-visible {
+  outline: 2px solid var(--pick);
+  outline-offset: 2px;
+}
+
+/* ---------- the top: the answers in words ---------- */
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 28px;
+  padding: 16px 24px 12px;
+}
+.top h1 {
+  margin: 0;
+  font: 600 26px/1.1 var(--mono);
+  letter-spacing: -0.02em;
+}
+.said {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 24px;
+}
+.said p,
+.notice {
+  margin: 0;
+  font-size: 15px;
+}
+.said .good .sign,
+.fit {
+  color: var(--good);
+}
+.said .bad .sign,
+.notice.bad {
+  color: var(--bad);
+}
+.notice {
+  flex-basis: 100%;
+  padding: 6px 10px;
+  border-left: 3px solid var(--pick);
+  background: var(--sheet);
+}
+
+/* ---------- the picture beside the lists ---------- */
+
+.main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+  gap: 16px;
+  padding: 0 24px 24px;
+  align-items: start;
+}
+.stage {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 14px;
+  background: var(--sheet);
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+}
+.side {
+  grid-column: 2;
+  grid-row: 1;
+  padding: 0 2px 16px;
+}
+/* wide: the page is one screen, and the picture and the lists each scroll in their place */
+@media (min-width: 901px) {
+  body {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
+  .main {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .stage,
+  .side {
+    max-height: 100%;
+    overflow: auto;
+  }
+}
+/* narrow: the picture, then the lists under it */
+@media (max-width: 900px) {
+  .main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stage,
+  .side {
+    grid-column: 1;
+  }
+  .side {
+    grid-row: 2;
+  }
+}
+
+.stage svg {
+  display: block;
+  height: auto;
+  margin: 0 auto;
+  font-family: var(--text);
+}
+svg text {
+  fill: var(--ink);
+}
+svg .name {
+  font: 600 13px var(--mono);
+}
+svg .note {
+  font-size: 11px;
+  fill: var(--soft);
+}
+svg .sign {
+  font: 600 12px var(--text);
+}
+svg .good {
+  fill: var(--good);
+}
+svg .bad {
+  fill: var(--bad);
+}
+.app {
+  fill: none;
+  stroke: var(--quiet);
+  stroke-dasharray: 2 5;
+  stroke-linecap: round;
+  stroke-width: 1.4;
+}
+.rule {
+  fill: var(--rule);
+  stroke: var(--rule-edge);
+  stroke-width: 1.4;
+}
+.well {
+  fill: var(--well);
+  stroke: var(--rule-edge);
+  stroke-dasharray: 5 4;
+}
+
+.tile {
+  cursor: pointer;
+}
+.tile .face {
+  fill: var(--sheet);
+  stroke: var(--soft);
+}
+.tile.outside .face {
+  fill: none;
+  stroke-dasharray: 5 4;
+}
+.tile.wrong .face {
+  stroke: var(--bad);
+  stroke-width: 2.2;
+}
+.tile:hover .face {
+  stroke: var(--ink);
+}
+.tile:focus-visible {
+  outline: none;
+}
+.tile:focus-visible .face,
+.tile.on .face {
+  stroke: var(--pick);
+  stroke-width: 2.6;
+}
+
+.line path {
+  fill: none;
+  stroke: var(--quiet);
+  stroke-width: 1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.line.out path {
+  stroke-dasharray: 4 4;
+}
+.line.misfit,
+.line.breaks {
+  cursor: pointer;
+}
+.line.misfit path,
+.line.breaks path {
+  stroke: var(--bad);
+  stroke-width: 2.4;
+}
+.line.breaks .run {
+  stroke-dasharray: 9 5;
+}
+.line .knot {
+  fill: var(--bad);
+}
+.line .cross {
+  fill: var(--sheet);
+  font: 700 10px var(--text);
+  pointer-events: none;
+}
+/* in a large app an allowed use is drawn only for what is chosen or pointed at */
+svg.many .line.may:not(.on):not(.pointed),
+svg.many .line.out:not(.runs):not(.on):not(.pointed) {
+  display: none;
+}
+/* with something chosen, what it does not touch steps back */
+svg.chosen .tile:not(.on),
+svg.chosen .line:not(.on) {
+  opacity: 0.2;
+}
+svg.by-part .line.on.may path,
+svg.by-part .line.on.out path {
+  stroke: var(--pick);
+  stroke-width: 1.8;
+}
+svg.chosen .line.on.misfit path,
+svg.chosen .line.on.breaks path {
+  stroke-width: 3.4;
+}
+svg.by-agreed .tile.on .face {
+  stroke: var(--soft);
+  stroke-width: 1;
+}
+svg.by-agreed .tile.on.wrong .face {
+  stroke: var(--bad);
+  stroke-width: 2.2;
+}
+.flag {
+  fill: var(--pick);
+}
+.hint {
+  fill: var(--ink);
+}
+.hinttext {
+  fill: var(--sheet);
+  font-size: 11.5px;
+}
+svg .purpose {
+  fill: var(--ink);
+}
+.flagtext {
+  fill: var(--sheet);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 12px 0 0;
+  color: var(--soft);
+  font-size: 12.5px;
+}
+.legend .key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.legend .x {
+  color: var(--bad);
+}
+.legend .ok {
+  color: var(--good);
+}
+.legend svg {
+  min-width: 0;
+  margin: 0;
+}
+
+/* ---------- the lists ---------- */
+
+.side section {
+  margin: 0 0 18px;
+}
+.side h2 {
+  margin: 0 0 6px;
+  font: 600 15px var(--text);
+}
+.side h3 {
+  margin: 0 0 4px;
+  font: 600 13px var(--text);
+}
+.tally {
+  color: var(--soft);
+  font-weight: 400;
+}
+ul.pick,
+ul.plain,
+.unfit ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+ul.pick > li + li {
+  margin-top: 4px;
+}
+ul.pick button {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--hair);
+  border-left-width: 4px;
+  border-radius: 4px;
+  background: var(--sheet);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+ul.pick button:hover {
+  border-color: var(--soft);
+}
+ul.pick button.near {
+  border-left-color: var(--pick);
+}
+ul.pick button[aria-pressed="true"] {
+  border-color: var(--pick);
+  background: var(--pick-wash);
+  box-shadow: inset 0 0 0 1px var(--pick);
+}
+.what,
+.why,
+.where {
+  display: block;
+}
+.what .x {
+  color: var(--bad);
+  font-weight: 600;
+}
+.why {
+  color: var(--soft);
+  font-size: 13px;
+}
+.where {
+  display: none;
+  margin-top: 2px;
+  color: var(--soft);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.tag {
+  color: var(--soft);
+}
+.more {
+  margin: 2px 0 6px 4px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--pick);
+  font-size: 13px;
+}
+.more p,
+.more ol {
+  margin: 0 0 4px;
+}
+.more ol {
+  padding-left: 20px;
+}
+.label,
+dt {
+  color: var(--soft);
+}
+
+.steps {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 62px;
+}
+.steps button {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  max-width: 44px;
+  height: 100%;
+  padding: 2px 0 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: none;
+  color: var(--soft);
+  font: 11px var(--text);
+  cursor: pointer;
+}
+.steps .bar {
+  width: 100%;
+  background: var(--bad);
+  border-radius: 2px 2px 0 0;
+}
+.steps button:hover,
+.steps button[aria-pressed="true"] {
+  border-color: var(--pick);
+  color: var(--ink);
+}
+.steps button[aria-pressed="true"] {
+  background: var(--pick-wash);
+  font-weight: 700;
+}
+
+/* ---------- a part's card ---------- */
+
+.card {
+  position: relative;
+  padding: 12px 14px;
+  border: 2px solid var(--pick);
+  border-radius: 6px;
+  background: var(--sheet);
+}
+.card h2 {
+  margin-right: 28px;
+  font: 600 17px var(--mono);
+  overflow-wrap: anywhere;
+}
+.card p {
+  margin: 0 0 8px;
+}
+.card .close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--soft);
+  font: 20px/1 var(--text);
+  cursor: pointer;
+}
+.unfit {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-left: 4px solid var(--bad);
+  background: var(--bad-wash);
+}
+.unfit li + li {
+  margin-top: 6px;
+}
+.card dl {
+  margin: 0;
+}
+.card .row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 0 10px;
+  padding: 5px 0;
+  border-top: 1px solid var(--hair);
+}
+.card dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.card dd p {
+  margin: 0 0 4px;
+}
+button.ref {
+  padding: 0 3px;
+  border: 0;
+  border-bottom: 1px solid var(--quiet);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+button.ref:hover {
+  border-bottom-color: var(--pick);
+  color: var(--pick);
+}
+
+ul.pick button[aria-pressed="true"] .where {
+  display: block;
+}
+ul.plain li {
+  max-height: 9.5em;
+  overflow: auto;
+  margin-bottom: 4px;
+  padding: 6px 10px;
+  border: 1px solid var(--hair);
+  border-left: 4px solid var(--bad);
+  border-radius: 4px;
+  background: var(--sheet);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+ul.plain.worth li {
+  border-left-color: var(--soft);
+}
+.side details > summary {
+  cursor: pointer;
+}
+.side details > summary h2 {
+  display: inline;
+}

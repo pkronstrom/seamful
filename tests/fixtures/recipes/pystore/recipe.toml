@@ -1,0 +1,7 @@
+# A capability that brings no files, only a suggested piece of the bones.
+name = "pystore"
+role = "capability"
+needs = ["pylang"]
+
+[suggest.parts.store]
+purpose = "Keeps the tasks"

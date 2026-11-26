@@ -1,0 +1,21 @@
+name = "go"
+role = "language"
+
+[params]
+root = "."  # the folder that holds go.mod: its packages are the parts
+
+[commands]
+lint = ["go", "vet", "./..."]
+test = ["go", "test", "./..."]
+
+[layout]
+language = "go"
+module_root = "{root}"
+use_tests = "tests/uses"
+dependencies = "{root}/go.mod:require"
+always_used = []  # modules that are never imported by path
+
+[[shape]]
+name = "interfaces"
+file = "interfaces.txt"
+produce = "builtin:go-interfaces"

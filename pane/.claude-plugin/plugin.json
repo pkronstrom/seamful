@@ -1,0 +1,6 @@
+{
+  "name": "seamful-pane",
+  "version": "0.1.0",
+  "description": "A pane that shows where a seamful project is: recipes, the agreed shape, functions written, drift, and the next step.",
+  "types": "./types/index.d.ts"
+}

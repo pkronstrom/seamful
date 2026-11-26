@@ -1,0 +1,32 @@
+name = "python"
+role = "language"
+
+[params]
+package = { about = "the import name of the package" }
+
+[[scaffold]]
+op = "files"
+from = "templates/"
+
+[[scaffold]]
+op = "deps"
+dev = ["pytest", "ruff"]
+
+[commands]
+test = ["uv", "run", "pytest", "-q"]
+lint = ["uv", "run", "ruff", "check", "."]
+format = ["uv", "run", "ruff", "format", "--check", "."]
+
+[layout]
+language = "python"
+module_root = "src/{package}"
+use_tests = "tests/uses"
+tests = "tests"
+dependencies = "pyproject.toml:project.dependencies"
+entry_points = "pyproject.toml:project.scripts"
+always_used = []  # distributions that are never imported by name
+
+[[shape]]
+name = "interfaces"
+file = "interfaces.txt"
+produce = "builtin:python-interfaces"

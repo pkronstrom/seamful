@@ -1,0 +1,23 @@
+name = "typescript"
+role = "language"
+
+[params]
+root = "src"  # the folder whose files and folders are the parts
+
+[commands]
+lint = ["npx", "tsc", "--noEmit"]
+test = { run = ["npm", "test"], when = "package.json:scripts.test" }
+
+[layout]
+language = "typescript"
+module_root = "{root}"
+use_tests = "tests/uses"
+tests = "tests"
+dependencies = "package.json:dependencies"
+entry_points = "package.json:bin"
+always_used = []  # packages that are never imported by name
+
+[[shape]]
+name = "interfaces"
+file = "interfaces.txt"
+produce = "builtin:typescript-interfaces"

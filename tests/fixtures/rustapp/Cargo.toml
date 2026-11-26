@@ -1,0 +1,12 @@
+[package]
+name = "shop"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = "0.8"
+left-pad = "1"
+rusqlite = "0.31"
+
+[dev-dependencies]
+tempfile = "3"

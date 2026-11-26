@@ -1,0 +1,17 @@
+name = "cli"
+role = "interface"
+needs = ["python"]
+
+[[scaffold]]
+op = "deps"
+add = ["typer"]
+
+[[scaffold]]
+op = "set"
+file = "pyproject.toml"
+key = "project.scripts.{package}"
+value = "{package}.__main__:main"
+
+[[scaffold]]
+op = "files"
+from = "templates/"

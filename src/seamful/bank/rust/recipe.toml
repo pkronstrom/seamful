@@ -1,0 +1,24 @@
+name = "rust"
+role = "language"
+
+[params]
+root = "."  # the folder of Cargo.toml
+unit = "auto"  # a part: crate, each member crate; module, each top-level module; auto: crate when Cargo.toml names workspace members
+use_tests = "tests"  # where a use case's test lives: a crate's tests folder, which cargo test runs
+
+[commands]
+lint = ["cargo", "clippy", "--all-targets"]
+test = ["cargo", "test"]
+
+[layout]
+language = "rust"
+module_root = "{root}"
+unit = "{unit}"
+use_tests = "{use_tests}"
+dependencies = "{root}/Cargo.toml:dependencies"
+always_used = []  # crates that are never named in a path
+
+[[shape]]
+name = "interfaces"
+file = "interfaces.txt"
+produce = "builtin:rust-interfaces"

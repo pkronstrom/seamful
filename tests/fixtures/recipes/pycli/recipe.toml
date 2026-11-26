@@ -1,0 +1,14 @@
+# Offline copy of the bank `cli` recipe: no deps operation, argparse in place of Typer.
+name = "pycli"
+role = "interface"
+needs = ["pylang"]
+
+[[scaffold]]
+op = "set"
+file = "pyproject.toml"
+key = "project.scripts.{package}"
+value = "{package}.__main__:main"
+
+[[scaffold]]
+op = "files"
+from = "templates/"

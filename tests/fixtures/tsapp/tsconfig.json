@@ -1,0 +1,9 @@
+{
+  // the compiler reads src and builds into dist
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "baseUrl": ".",
+    "paths": { "@/*": ["src/*"] },
+  },
+}

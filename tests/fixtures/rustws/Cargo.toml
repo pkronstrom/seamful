@@ -1,0 +1,8 @@
+[workspace]
+members = ["crates/store", "crates/report-kit", "apps/shop"]
+exclude = ["vendor/pad"]
+
+[workspace.dependencies]
+serde = "1"
+left-pad = "1"
+store = { path = "crates/store" }
