@@ -6,16 +6,18 @@ folder, and those of each executable target, are the entry point. A part offers 
 reach, but from the part's own test target."""
 
 import os
+import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 import tree_sitter_swift
 from tree_sitter import Node
 
-from seamful.appmap import ROOT, AppMap, Symbol, Unreadable
+from seamful.appmap import ROOT, AppMap, Site, Symbol, Unreadable
 from seamful.extract import sitter
-from seamful.extract.contract import Tree
-from seamful.extract.sitter import inside
+from seamful.extract.contract import Reach, Tree, Use
+from seamful.extract.sitter import Import, inside
 from seamful.extract.sitter import line as _line
 from seamful.extract.sitter import nodes as _nodes
 from seamful.extract.sitter import text as _text
@@ -33,6 +35,9 @@ TYPES = ("struct", "class", "enum", "actor", "extension")  # what a `class_decla
 OFFERED = ("public", "open", "package")
 KEPT = ("private", "fileprivate", "internal")
 FUNCTIONS = ("function_declaration", "init_declaration")
+NAMES = ("simple_identifier", "type_identifier")
+DECLARATIONS = ("function_declaration", "class_declaration", "protocol_declaration")
+DECLARATIONS += ("typealias_declaration", "property_declaration")
 
 
 # ---------- files ----------
@@ -459,25 +464,217 @@ def _part_doc(name: str, roots: dict[str, Node]) -> str:
     return sitter.first_sentence(leading)
 
 
+# ---------- imports, and what is built on them ----------
+
+
+def _imports(root: Node) -> list[tuple[str, int, bool]]:
+    """(module, line, whether it is a `@testable import`) of each import of a file."""
+    found = []
+    for top in root.named_children:
+        if top.type == "import_declaration":
+            named = next((c for c in top.named_children if c.type == "identifier"), None)
+            module = _text(named).split(".")[0]
+            found.append((module, _line(top), "@testable" in _modifiers(top)))
+    return found
+
+
+def _names(node: Node | None) -> Counter[str]:
+    """How often a file, or a declaration, mentions each name, in the order it first does;
+    its imports apart."""
+    found: Counter[str] = Counter()
+    for inner in _nodes(node, ("import_declaration",)) if node is not None else ():
+        if inner.type in NAMES:
+            found[_text(inner)] += 1
+    return found
+
+
+def _declared(top: Node) -> str:
+    """The name a top-level declaration gives."""
+    if top.type == "property_declaration":
+        return _property(top)[0]
+    return _text(top.child_by_field_name("name"))
+
+
+class _Reader(sitter.Reader):
+    """The parts of a tree and the imports of each file: an import of a part takes the
+    names it offers that the file uses."""
+
+    def __init__(self, tree: Tree):
+        super().__init__(tree)
+        self.parts = _Parts(tree)
+        self._offered: dict[str, set[str]] | None = None
+
+    def parse(self, path: Path) -> Node | None:
+        return _parse(path, self.relative(path))
+
+    def tests(self) -> list[Path]:
+        return self.parts.tests()
+
+    def roots(self, part: str) -> dict[str, Node]:
+        """A part's files that can be read, by their path from the root -> their tree."""
+        files = self.parts.modules[part][1]
+        return {self.relative(f): r for f in files if (r := self.parse(f)) is not None}
+
+    @property
+    def offered(self) -> dict[str, set[str]]:
+        """Part -> the top-level names it offers."""
+        if self._offered is None:
+            self._offered = {
+                part: {s.name for s in _symbols(self.roots(part)) if "." not in s.name}
+                for part in self.parts.names
+            }
+        return self._offered
+
+    def internal(self, part: str) -> set[str]:
+        """The top-level names of a part that only its own module sees, and `@testable`."""
+        return {
+            _declared(top)
+            for root in self.roots(part).values()
+            for top in root.named_children
+            if top.type in DECLARATIONS
+            and _kind(top) != "extension"
+            and not any(m in (*OFFERED, "private", "fileprivate") for m in _modifiers(top))
+        }
+
+    def targets(self, file: Path, root: Node) -> list[tuple[Import, Path | None, str | None]]:
+        """Each import, with the names the file takes through it when it is of a part."""
+        names = _names(root)
+        found = []
+        for module, at, _ in _imports(root):
+            target = module if module in self.parts.names else None
+            offered = self.offered.get(target, set()) if target else set()
+            taken = tuple(n for n in names if n in offered)
+            found.append((Import(module, at, taken), self.parts.folders.get(module), target))
+        return found
+
+    def test_target(self, file: Path) -> str | None:
+        """The test target a test file is in."""
+        return next(
+            (
+                name
+                for name, folder in self.parts.folders.items()
+                if self.parts.targets[name].kind == "testTarget" and inside(file, folder)
+            ),
+            None,
+        )
+
+    def private_reaches(self) -> list[Reach]:
+        """Each internal name a file uses through a `@testable import` of another part; a
+        test target may use those of the part it is the tests of."""
+        files = self.parts.files() + [(None, path) for path in self.tests()]
+        found = []
+        for owner, path in files:
+            root = self.parse(path)
+            if root is None:
+                continue
+            own = self.parts.owns.get(self.test_target(path) or "") if owner is None else None
+            used = set(_names(root))
+            for module, at, testable in _imports(root):
+                if not testable or module not in self.parts.names or module in (owner, own):
+                    continue
+                for name in sorted(used & self.internal(module)):
+                    found.append(Reach(owner, module, name, self.relative(path), at))
+        return sorted(found, key=lambda r: (r.file, r.line, r.name))
+
+    def tests_importing(self) -> dict[str, list[str]]:
+        return {part: sorted(files) for part, files in sorted(super().tests_importing().items())}
+
+
 # ---------- the map ----------
 
 
 def extract(tree: Tree) -> AppMap:
-    parts = _Parts(tree)
+    reader = _Reader(tree)
+    parts = reader.parts
     result, skipped = [], list(parts.problems)
     for name, (home, files) in parts.every().items():
         roots: dict[str, Node] = {}
-        functions = 0
+        functions, where = 0, []
         for path in files:
-            relative = path.relative_to(parts.root).as_posix()
+            relative = reader.relative(path)
             root = _parse(path, relative, skipped, name)
             if root is None:
                 continue
             roots[relative] = root
             functions += sum(1 for n in _nodes(root) if n.type in FUNCTIONS)
+            for said, _, target in reader.targets(path, root):
+                if target is not None and target != name:
+                    where.append(Site(target, relative, said.line, False, said.names))
         symbols = [] if name == ROOT else _symbols(roots)
-        own = tuple(p.relative_to(parts.root).as_posix() for p in files) if name == ROOT else ()
+        own = tuple(reader.relative(p) for p in files) if name == ROOT else ()
         doc = "" if name == ROOT else _part_doc(name, roots)
-        where = home.relative_to(parts.root).as_posix()
-        result.append(sitter.module(name, where, symbols, [], functions, False, [], doc, own))
+        at = reader.relative(home)
+        result.append(sitter.module(name, at, symbols, where, functions, False, [], doc, own))
     return sitter.app_map(result, skipped)
+
+
+def export_uses(tree: Tree, app_map: AppMap) -> dict[tuple[str, str], Use]:
+    """(part, name) -> who mentions it, for each public function and type of a part.
+    Another part, or the entry point, mentions a name when it takes it through an import;
+    a test that imports the part mentions what it names, as the part itself does beyond
+    the definition of the name."""
+    reader = _Reader(tree)
+    parts = reader.parts
+    by_parts = {name: set() for name in parts.names}
+    by_tests = {name: set() for name in parts.names}
+    files = parts.files() + [(None, path) for path in reader.tests()]
+    for owner, path in files:
+        root = reader.parse(path)
+        for said, _, target in reader.targets(path, root) if root is not None else ():
+            if target in parts.names and target != owner:
+                if owner is None:
+                    by_tests[target] |= set(_names(root))
+                else:
+                    by_parts[target] |= set(said.names)
+    found = {}
+    for module in app_map.modules:
+        if module.name not in parts.names:
+            continue
+        roots = reader.roots(module.name)
+        mentioned: Counter[str] = Counter()
+        for root in roots.values():
+            mentioned += _names(root)
+        for symbol in module.symbols:
+            if symbol.kind not in ("function", "class"):
+                continue
+            shown = {
+                word
+                for other in module.symbols
+                if other is not symbol
+                for word in re.findall(r"\b[A-Z]\w*", other.signature)
+            }
+            defined = _definition(roots.get(symbol.file), symbol.line)
+            found[(module.name, symbol.name)] = Use(
+                symbol.name in by_parts[module.name],
+                mentioned[symbol.name] > _names(defined)[symbol.name],
+                symbol.name in by_tests[module.name],
+                symbol.kind == "class" and symbol.name in shown,
+            )
+    return found
+
+
+def _definition(root: Node | None, line: int) -> Node | None:
+    """The top-level declaration on this line."""
+    for top in root.named_children if root is not None else ():
+        if top.start_point[0] + 1 <= line <= top.end_point[0] + 1:
+            return top
+    return None
+
+
+def tests_importing(tree: Tree) -> dict[str, list[str]]:
+    return _Reader(tree).tests_importing()
+
+
+def private_reaches(tree: Tree) -> list[Reach]:
+    """Where a file uses an internal name of another part through a `@testable import`."""
+    return _Reader(tree).private_reaches()
+
+
+def imported_packages(root: Path, files: list[Path]) -> set[str]:
+    """The modules these files import: the products they need among them, and the
+    system's own and the app's parts, which no dependency names."""
+    found = set()
+    for path in files:
+        parsed = _parse(path, path.relative_to(root).as_posix())
+        found |= {module for module, _, _ in _imports(parsed)} if parsed is not None else set()
+    return found

@@ -144,3 +144,57 @@ def test_two_targets_of_one_name_in_the_graph_fail(app):
     (app / "Packages/Orphan/Sources/Orphan").rename(app / "Packages/Orphan/Sources/Web")
     with pytest.raises(SeamfulError, match="two parts are named Web"):
         swift.extract(Tree(app, LAYOUT))
+
+
+def test_an_import_takes_the_offered_names_the_file_uses(mapped):
+    web = {(s.target, s.file, s.names) for s in mapped.module("Web").sites}
+    assert ("Store", "Sources/Web/Web.swift", ("Store",)) in web
+    assert ("Report", "Sources/Web/Routes.swift", ("weekly",)) in web
+    assert ("Store", "Sources/Web/Routes.swift", ("Item", "Store")) in web
+    assert mapped.module("Web").imports == ("Report", "Store")
+    assert mapped.module("(root)").imports == ("Store", "Web")
+
+
+def test_a_name_two_imported_parts_offer_is_taken_from_each(app):
+    write(app, "Sources/Report/Item.swift", "public struct Item {}\n")
+    write(app, "Sources/Web/Both.swift", "import Store\nimport Report\nlet x: Item? = nil\n")
+    found = swift.extract(Tree(app, LAYOUT))
+    both = {s.target: s.names for s in found.module("Web").sites if s.file.endswith("Both.swift")}
+    assert both == {"Store": ("Item",), "Report": ("Item",)}
+
+
+def test_testable_reaches_are_private_only_from_outside_the_owning_test_target(app):
+    found = swift.private_reaches(Tree(app, LAYOUT))
+    reaches = {(r.source, r.target, r.name, r.file, r.line) for r in found}
+    assert reaches == {(None, "Report", "tally", "Tests/WebTests/CrossTests.swift", 2)}
+
+
+def test_a_testable_import_in_source_is_a_private_reach(app):
+    write(app, "Sources/Web/Peek.swift", "@testable import Report\n\nlet n = tally()\n")
+    found = swift.private_reaches(Tree(app, LAYOUT))
+    assert ("Web", "Report", "tally", "Sources/Web/Peek.swift") in {
+        (r.source, r.target, r.name, r.file) for r in found
+    }
+
+
+def test_who_uses_an_export(app, mapped):
+    uses = swift.export_uses(Tree(app, LAYOUT), mapped)
+    assert uses[("Report", "weekly")].parts
+    assert uses[("Store", "Item")].signature  # Store.add's signature shows Item
+    assert not uses[("Web", "route")].parts
+    assert uses[("Web", "serve")].parts  # the shop command serves
+    assert uses[("Store", "Store")].tests is False
+
+
+def test_the_tests_that_import_a_part(app):
+    found = swift.tests_importing(Tree(app, LAYOUT))
+    assert found["Report"] == [
+        "Tests/ReportChecks/ReportTests.swift",
+        "Tests/WebTests/CrossTests.swift",
+    ]
+    assert found["Store"] == ["Packages/StoreKit/Tests/StoreTests/StoreTests.swift"]
+
+
+def test_the_modules_a_file_imports(app):
+    found = swift.imported_packages(app, [app / "Sources/shop/main.swift"])
+    assert found == {"ArgumentParser", "Store", "Web"}
