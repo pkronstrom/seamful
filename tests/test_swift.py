@@ -6,9 +6,12 @@ import shutil
 from pathlib import Path
 
 import pytest
+from conftest import write
 
 from seamful import weight
+from seamful.errors import SeamfulError
 from seamful.extract import swift
+from seamful.extract.contract import Tree
 
 APP = Path(__file__).parent / "fixtures" / "swiftapp"
 LAYOUT = {
@@ -62,3 +65,82 @@ def test_a_computed_target_name_is_a_problem_not_a_guess():
 def test_only_a_package_manifest_has_settings(app):
     assert swift.settings("./go.mod", weight.reader(app)) is None
     assert swift.settings("./Nope/Package.swift", weight.reader(app)) is None
+
+
+@pytest.fixture
+def mapped(app):
+    return swift.extract(Tree(app, LAYOUT))
+
+
+def test_a_part_is_a_swift_target_named_by_its_module(mapped):
+    assert [m.name for m in mapped.modules] == ["(root)", "Report", "Store", "Web"]
+    root = mapped.module("(root)")
+    assert root.files == ("App/Intents.swift", "App/ShopApp.swift", "Sources/shop/main.swift")
+    assert mapped.part_of("Packages/StoreKit/Sources/Item.swift") == "Store"
+    assert mapped.part_of("App/ShopApp.swift") == "(root)"
+    assert mapped.part_of("Packages/Orphan/Sources/Orphan/Orphan.swift") is None
+    assert mapped.part_of("AppUITests/SmokeTests.swift") is None
+    assert mapped.part_of("Sources/Legacy/Legacy.swift") is None
+    assert mapped.module("Web").doc == "Serves the shop over HTTP."
+    assert mapped.module("Store").doc == "Keeps the items."
+
+
+def test_a_target_that_narrows_its_files_is_unreadable_on_its_manifest_line(mapped):
+    assert [(u.file, u.line, u.part) for u in mapped.unreadable] == [
+        ("Package.swift", 24, "Legacy")
+    ]
+
+
+def test_report_is_read_around_its_multi_pattern_catch(mapped):
+    assert [(u.file, u.part) for u in mapped.read_around] == [
+        ("Sources/Report/Report.swift", "Report")
+    ]
+    assert "weekly" in {s.name for s in mapped.module("Report").symbols}
+
+
+def test_a_part_offers_its_public_names(mapped):
+    store = {(s.kind, s.name, s.signature, s.doc) for s in mapped.module("Store").symbols}
+    assert ("class", "Store", "", "Keeps the items in a database.") in store
+    assert ("method", "Store.add", "(_ item: Item) throws", "Adds an item.") in store
+    assert ("method", "Store.init", "(path: String)", "") in store
+    assert ("field", "Item.name", ": String", "") in store
+    assert ("method", "String.shouted", "() -> String", "") in store
+    assert not {"Database", "Store.url", "Store.db"} & {name for _, name, _, _ in store}
+    web = {(s.kind, s.name, s.signature) for s in mapped.module("Web").symbols}
+    assert ("function", "serve", "(store: Store) -> Bool") in web
+    assert ("field", "Page.hits", "") in web
+    assert ("field", "Page.label", ": String { get }") in web
+    assert "helper" not in {name for _, name, _ in web}
+
+
+def test_tests_are_told_by_their_folder(app):
+    parts = swift._Parts(Tree(app, LAYOUT))
+    tests = [p.relative_to(app).as_posix() for p in parts.tests()]
+    assert "AppUITests/SmokeTests.swift" in tests
+    assert "Packages/StoreKit/Tests/StoreTests/StoreTests.swift" in tests
+    assert "Tests/WebTests/CrossTests.swift" in tests
+    assert parts.owns == {"WebTests": "Web", "ReportChecks": "Report", "StoreTests": "Store"}
+
+
+def test_a_stray_file_is_nobodys_in_sources_and_the_entry_points_elsewhere(app):
+    write(app, "Sources/gen.swift", "print(1)\n")
+    write(app, "Scripts/gen.swift", "print(1)\n")
+    found = swift.extract(Tree(app, LAYOUT))
+    assert found.part_of("Sources/gen.swift") is None
+    assert found.part_of("Scripts/gen.swift") == "(root)"
+
+
+def test_two_targets_of_one_name_in_the_graph_fail(app):
+    # bring the orphan package into the graph, its target renamed Web
+    root = app / "Package.swift"
+    root.write_text(
+        root.read_text().replace(
+            '.package(path: "Packages/StoreKit"),',
+            '.package(path: "Packages/StoreKit"), .package(path: "Packages/Orphan"),',
+        )
+    )
+    orphan = app / "Packages/Orphan/Package.swift"
+    orphan.write_text(orphan.read_text().replace('"Orphan"', '"Web"'))
+    (app / "Packages/Orphan/Sources/Orphan").rename(app / "Packages/Orphan/Sources/Web")
+    with pytest.raises(SeamfulError, match="two parts are named Web"):
+        swift.extract(Tree(app, LAYOUT))

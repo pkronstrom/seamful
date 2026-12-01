@@ -7,11 +7,15 @@ reach, but from the part's own test target."""
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 import tree_sitter_swift
 from tree_sitter import Node
 
+from seamful.appmap import ROOT, AppMap, Symbol, Unreadable
 from seamful.extract import sitter
+from seamful.extract.contract import Tree
+from seamful.extract.sitter import inside
 from seamful.extract.sitter import line as _line
 from seamful.extract.sitter import nodes as _nodes
 from seamful.extract.sitter import text as _text
@@ -24,6 +28,11 @@ MANIFEST = "Package.swift"
 # the calls of a manifest that declare a target, by the kind they make
 KINDS = ("target", "executableTarget", "testTarget", "systemLibrary", "binaryTarget")
 KINDS += ("plugin", "macro")
+SOURCE_ROOTS = ("Sources", "Source", "src", "srcs")  # where SwiftPM looks for a target
+TYPES = ("struct", "class", "enum", "actor", "extension")  # what a `class_declaration` is
+OFFERED = ("public", "open", "package")
+KEPT = ("private", "fileprivate", "internal")
+FUNCTIONS = ("function_declaration", "init_declaration")
 
 
 # ---------- files ----------
@@ -44,6 +53,23 @@ def _is_source(path: str) -> bool:
     """Whether a file is Swift source: not a manifest, not a test."""
     name = path.rpartition("/")[2]
     return name.endswith(".swift") and name != MANIFEST and not _is_test_path(path)
+
+
+def _walk(start: Path) -> list[Path]:
+    return sitter.walk(start, _skipped)
+
+
+def source_files(start: Path) -> list[Path]:
+    """The Swift source at a path: the file, or those under the folder; tests and
+    manifests apart."""
+    if start.is_file():
+        return [start] if _is_source(start.as_posix()) else []
+    return [p for p in _walk(start) if _is_source(p.as_posix())] if start.is_dir() else []
+
+
+def children(folder: Path) -> list[tuple[str, str]]:
+    """No part is inside a target: a target has no member parts."""
+    return []
 
 
 # ---------- manifests ----------
@@ -197,3 +223,261 @@ def settings(file: str, read) -> dict | None:
         needed |= {product.partition(":")[2] for product in target.products}
         needed |= set(target.locals)
     return {"targets": sorted(targets), "dependencies": sorted(needed - targets)}
+
+
+def _read(root: Path):
+    """A `read` of the files under a folder, by their path from it."""
+
+    def read(relative: str) -> str | None:
+        path = root / relative
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+
+    return read
+
+
+# ---------- parsing ----------
+
+
+def _parse(
+    path: Path, relative: str, skipped: list[Unreadable] | None = None, part: str | None = None
+) -> Node | None:
+    return SYNTAX.parse(path, relative, skipped, part)
+
+
+# ---------- parts ----------
+
+
+def _folder(home: Path, target: Target, single: bool) -> Path | None:
+    """Where a target's files are: its `path`; else `<root>/<name>` for the first of
+    SwiftPM's roots that has it (a test target's under `Tests`); else, in a package of
+    one target, the root itself."""
+    if target.path is not None:
+        return home / target.path
+    test = target.kind == "testTarget"
+    roots = ("Tests", *SOURCE_ROOTS) if test else SOURCE_ROOTS
+    for root in roots:
+        if (home / root / target.name).is_dir():
+            return home / root / target.name
+    for root in SOURCE_ROOTS if single and not test else ():
+        if (home / root).is_dir():
+            return home / root
+    return None
+
+
+class _Parts(sitter.Parts):
+    """The library targets of the package graph, by module name. The entry point: the
+    executable targets, and the source in no target that is neither under a package's
+    source roots nor in a package outside the graph."""
+
+    def __init__(self, tree: Tree):
+        super().__init__(tree, source_files)
+        start = os.path.join(tree.module_root, tree.layout.get("package_file", MANIFEST))
+        self.packages = _packages(start, _read(self.root))
+        self.targets: dict[str, Target] = {}
+        self.folders: dict[str, Path] = {}  # a target that has files -> its folder
+        self.executables: dict[str, list[Path]] = {}
+        self.problems: list[Unreadable] = []
+        self.owns: dict[str, str] = {}  # a test target -> the part it is the tests of
+        everything = _walk(self.dir)
+        homes = {self.root / os.path.dirname(p.file) for p in self.packages}
+        others = [f.parent for f in everything if f.name == MANIFEST and f.parent not in homes]
+        apart = [h / r for h in homes for r in SOURCE_ROOTS] + others
+        for package in self.packages:
+            home = self.root / os.path.dirname(package.file)
+            built = [t for t in package.targets if t.kind != "testTarget"]
+            for target in package.targets:
+                self.targets.setdefault(target.name, target)
+                if target.problem:
+                    whose = target.name or "(unnamed target)"
+                    self.problems.append(Unreadable(package.file, target.line, whose))
+                    continue
+                folder = _folder(home, target, len(built) == 1)
+                if folder is None or not folder.is_dir():
+                    continue
+                apart.append(folder)
+                self.folders[target.name] = folder
+                if target.kind == "target":
+                    self.add(target.name, folder)
+                elif target.kind == "executableTarget":
+                    self.executables[target.name] = source_files(folder)
+        tests = [n for n, t in self.targets.items() if t.kind == "testTarget"]
+        for name in tests:
+            mine = [d for d in self.targets[name].locals if d in self.modules]
+            own = name.removesuffix("Tests") if name.endswith("Tests") else ""
+            if own in self.modules or len(mine) == 1:
+                self.owns[name] = own if own in self.modules else mine[0]
+        loose = [
+            f
+            for f in everything
+            if _is_source(f.relative_to(self.root).as_posix())
+            and not any(inside(f, folder) for folder in apart)
+        ]
+        started = [f for files in self.executables.values() for f in files]
+        if loose or started:
+            self.modules[ROOT] = (self.dir, sorted(loose + started))
+        self.place()
+        self.everything = everything
+        self.others = others
+
+    def tests(self) -> list[Path]:
+        """The Swift files under a folder of tests, not in a package outside the graph."""
+        return [
+            f
+            for f in self.everything
+            if f.suffix == ".swift"
+            and _is_test_path(f.relative_to(self.root).as_posix())
+            and not any(inside(f, other) for other in self.others)
+        ]
+
+
+# ---------- what a part offers ----------
+
+
+def _modifiers(node: Node) -> list[str]:
+    """The words of a declaration's modifiers: `public`, `static`, `private`."""
+    found = next((c for c in node.named_children if c.type == "modifiers"), None)
+    return _text(found).split() if found is not None else []
+
+
+def _kind(node: Node) -> str:
+    """What a `class_declaration` declares: `struct`, `class`, `enum`, `actor` or
+    `extension`."""
+    return next((c.type for c in node.children if not c.is_named and c.type in TYPES), "")
+
+
+def _doc(node: Node) -> str:
+    """The first sentence of the `///` or `/** */` comment directly above a declaration."""
+    said = [c for c in sitter.comments_above(node) if _text(c).startswith(("///", "/**"))]
+    return sitter.first_sentence(said)
+
+
+def _body(node: Node) -> Node | None:
+    return node.child_by_field_name("body") or next(
+        (c for c in node.named_children if c.type in ("function_body", "computed_property")),
+        None,
+    )
+
+
+def _signature(node: Node) -> str:
+    """A function's generics, parameters, effects and result, or an initializer's, on one
+    line, cut: from after its name to its body."""
+    if node.type == "init_declaration":
+        start = next(c for c in node.children if c.type == "init").end_byte
+    else:
+        start = node.child_by_field_name("name").end_byte
+    body = _body(node)
+    end = body.start_byte if body is not None else node.end_byte
+    written = node.text[start - node.start_byte : end - node.start_byte]
+    return sitter.one_line(written.decode("utf-8", "replace").strip())
+
+
+def _property(node: Node) -> tuple[str, str]:
+    """A property's name and its signature: its written type (`: String`), with
+    `{ get }` or `{ get set }` when it is computed; "" when no type is written."""
+    name = _text(node.child_by_field_name("name"))
+    typed = next((c for c in node.named_children if c.type == "type_annotation"), None)
+    signature = sitter.one_line(_text(typed)) if typed is not None else ""
+    computed = node.child_by_field_name("computed_value")
+    if computed is not None and signature:
+        setter = any(n.type == "computed_setter" for n in _nodes(computed))
+        signature += " { get set }" if setter else " { get }"
+    return name, signature
+
+
+def _member(node: Node, owner: str, file: str) -> Symbol | None:
+    """A member of a type as the part offers it: a method, initializer or property."""
+    if node.type in ("function_declaration", "protocol_function_declaration"):
+        name = _text(node.child_by_field_name("name"))
+        return Symbol(
+            f"{owner}.{name}", "method", _signature(node), _doc(node), False, file, _line(node)
+        )
+    if node.type == "init_declaration":
+        return Symbol(
+            f"{owner}.init", "method", _signature(node), _doc(node), False, file, _line(node)
+        )
+    if node.type in ("property_declaration", "protocol_property_declaration"):
+        name, signature = _property(node)
+        return Symbol(f"{owner}.{name}", "field", signature, _doc(node), False, file, _line(node))
+    if node.type == "enum_entry":
+        name = _text(node.child_by_field_name("name"))
+        return Symbol(f"{owner}.{name}", "field", "", _doc(node), False, file, _line(node))
+    return None
+
+
+def _offered(node: Node, default: bool) -> bool:
+    """Whether a declaration is offered: it says `public`, `open` or `package`, or it is in
+    a public extension or protocol and keeps nothing back."""
+    said = _modifiers(node)
+    return any(m in OFFERED for m in said) or default and not any(m in KEPT for m in said)
+
+
+def _symbols(roots: dict[str, Node]) -> list[Symbol]:
+    """The public top-level functions, types with their public members, typealiases and
+    values of a part; the public members of its extensions, under the type extended."""
+    found = []
+    for file, root in roots.items():
+        for top in root.named_children:
+            if top.type == "function_declaration" and _offered(top, False):
+                name = _text(top.child_by_field_name("name"))
+                found.append(
+                    Symbol(name, "function", _signature(top), _doc(top), False, file, _line(top))
+                )
+            elif top.type in ("class_declaration", "protocol_declaration"):
+                extension = _kind(top) == "extension"
+                public = _offered(top, False)
+                name = _text(top.child_by_field_name("name"))
+                if public and not extension:
+                    found.append(Symbol(name, "class", "", _doc(top), False, file, _line(top)))
+                if not public and not extension:
+                    continue
+                body = top.child_by_field_name("body")
+                inherited = public and (extension or top.type == "protocol_declaration")
+                for member in body.named_children if body is not None else ():
+                    if member.type == "enum_entry" and public or _offered(member, inherited):
+                        symbol = _member(member, name, file)
+                        found += [symbol] if symbol else []
+            elif top.type == "typealias_declaration" and _offered(top, False):
+                name = _text(top.child_by_field_name("name"))
+                found.append(Symbol(name, "type", "", _doc(top), False, file, _line(top)))
+            elif top.type == "property_declaration" and _offered(top, False):
+                name, signature = _property(top)
+                found.append(Symbol(name, "value", signature, _doc(top), False, file, _line(top)))
+    return found
+
+
+def _part_doc(name: str, roots: dict[str, Node]) -> str:
+    """The first sentence of the comment at the top of the part's file named after it,
+    when that comment is no declaration's."""
+    root = next((r for f, r in roots.items() if f.endswith(f"/{name}.swift")), None)
+    leading = []
+    for top in root.named_children if root is not None else ():
+        if top.type not in sitter.COMMENTS:
+            if leading and top.start_point[0] == leading[-1].end_point[0] + 1:
+                return ""  # it is the doc of what follows
+            break
+        leading.append(top)
+    return sitter.first_sentence(leading)
+
+
+# ---------- the map ----------
+
+
+def extract(tree: Tree) -> AppMap:
+    parts = _Parts(tree)
+    result, skipped = [], list(parts.problems)
+    for name, (home, files) in parts.every().items():
+        roots: dict[str, Node] = {}
+        functions = 0
+        for path in files:
+            relative = path.relative_to(parts.root).as_posix()
+            root = _parse(path, relative, skipped, name)
+            if root is None:
+                continue
+            roots[relative] = root
+            functions += sum(1 for n in _nodes(root) if n.type in FUNCTIONS)
+        symbols = [] if name == ROOT else _symbols(roots)
+        own = tuple(p.relative_to(parts.root).as_posix() for p in files) if name == ROOT else ()
+        doc = "" if name == ROOT else _part_doc(name, roots)
+        where = home.relative_to(parts.root).as_posix()
+        result.append(sitter.module(name, where, symbols, [], functions, False, [], doc, own))
+    return sitter.app_map(result, skipped)

@@ -19,7 +19,8 @@ from seamful.errors import SeamfulError
 from seamful.extract.contract import Reach, Span
 
 MAX_SIGNATURE = 120
-COMMENTS = ("comment", "line_comment", "block_comment")  # as the grammars name a comment
+# as the grammars name a comment
+COMMENTS = ("comment", "line_comment", "block_comment", "multiline_comment")
 
 
 # ---------- files ----------
