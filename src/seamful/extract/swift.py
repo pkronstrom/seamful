@@ -15,6 +15,7 @@ import tree_sitter_swift
 from tree_sitter import Node
 
 from seamful.appmap import ROOT, AppMap, Site, Symbol, Unreadable
+from seamful.errors import SeamfulError
 from seamful.extract import sitter, sql
 from seamful.extract.contract import Reach, Span, Tree, Use
 from seamful.extract.sitter import Import, inside
@@ -179,23 +180,48 @@ def _target(call: Node, kind: str) -> Target:
     return Target(name or "", kind, path, tuple(locals_), tuple(products), _line(call), problem)
 
 
+def _package_call(root: Node) -> Node | None:
+    """The `Package(…)` call of a manifest."""
+    return next(
+        (n for n in _nodes(root) if n.type == "call_expression" and _called(n) == "Package"),
+        None,
+    )
+
+
+def _targets_list(root: Node) -> Node | None:
+    """The `targets:` argument of the `Package(…)` call, as written."""
+    call = _package_call(root)
+    return _arguments(call).get("targets") if call is not None else None
+
+
 def _manifest(text: str, file: str) -> Package:
-    """What a manifest declares, as written: the targets and the packages it depends on.
-    A target whose name, path or files are not written plainly carries its problem."""
+    """What a manifest declares, as written: the targets its `Package(…)` lists and the
+    packages it depends on. A target whose name, path or files are not written plainly
+    carries its problem; so does an element of the list that is no target written out."""
     root = SYNTAX.parser.parse(text.encode("utf-8")).root_node
     folder = os.path.dirname(file)
+    call = _package_call(root)
+    given = _arguments(call) if call is not None else {}
     targets, local, remote = [], [], []
-    for call in (n for n in _nodes(root) if n.type == "call_expression"):
-        called = _called(call)
+    listed = given.get("targets")
+    if listed is not None and listed.type != "array_literal":
+        targets.append(Target("", "target", None, (), (), _line(listed), "computed target"))
+    for element in _elements(listed):
+        written = element.type == "call_expression"
+        called = _called(element).removeprefix("Target.") if written else ""
         if called in KINDS:
-            targets.append(_target(call, called))
-        elif called == "package":
-            given = _arguments(call)
-            path, url = _literal(given.get("path")), _literal(given.get("url"))
-            if path is not None:
-                local.append(os.path.normpath(os.path.join(folder, path, MANIFEST)))
-            elif url is not None:
-                remote.append(url.rstrip("/").rpartition("/")[2].removesuffix(".git"))
+            targets.append(_target(element, called))
+        else:
+            targets.append(Target("", "target", None, (), (), _line(element), "computed target"))
+    for element in _elements(given.get("dependencies")):
+        if element.type != "call_expression" or _called(element) != "package":
+            continue
+        inner = _arguments(element)
+        path, url = _literal(inner.get("path")), _literal(inner.get("url"))
+        if path is not None:
+            local.append(os.path.normpath(os.path.join(folder, path, MANIFEST)))
+        elif url is not None:
+            remote.append(url.rstrip("/").rpartition("/")[2].removesuffix(".git"))
     return Package(
         os.path.normpath(file), tuple(targets), tuple(dict.fromkeys(local)), tuple(remote)
     )
@@ -233,9 +259,11 @@ def settings(file: str, read) -> dict | None:
     if not packages:
         return None
     targets = {t.name for p in packages for t in p.targets if t.name}
+    remote = {identity for p in packages for identity in p.remote}
     needed = set()
     for target in (t for p in packages for t in p.targets if t.kind != "testTarget"):
-        needed |= {product.partition(":")[2] for product in target.products}
+        for package, _, product in (p.partition(":") for p in target.products):
+            needed |= {product} if package in remote else set()
         needed |= set(target.locals)
     return {"targets": sorted(targets), "dependencies": sorted(needed - targets)}
 
@@ -279,6 +307,17 @@ def _folder(home: Path, target: Target, single: bool) -> Path | None:
     return None
 
 
+def _why(target: Target) -> str:
+    """Why a target cannot be read as written, in words."""
+    if target.problem == "computed name":
+        return "a target whose name is not written out"
+    if target.problem == "computed target":
+        return "an element of `targets:` that is no target written out"
+    if target.problem == "computed path":
+        return f"target {target.name} has a path that is not written out"
+    return f"target {target.name} narrows its files with `{target.problem}:`"
+
+
 class _Parts(sitter.Parts):
     """The library targets of the package graph, by module name. The entry point: the
     executable targets, and the source in no target that is neither under a package's
@@ -286,7 +325,12 @@ class _Parts(sitter.Parts):
 
     def __init__(self, tree: Tree):
         super().__init__(tree, source_files)
-        start = os.path.join(tree.module_root, tree.layout.get("package_file", MANIFEST))
+        start = tree.layout.get("package_file") or os.path.join(tree.module_root, MANIFEST)
+        if _read(self.root)(os.path.normpath(start)) is None:
+            raise SeamfulError(
+                f"no {os.path.normpath(start)}: the layout's package_file names the manifest "
+                "the app hangs from (--param package_file=<path>)"
+            )
         self.packages = _packages(start, _read(self.root))
         self.targets: dict[str, Target] = {}
         self.folders: dict[str, Path] = {}  # a target that has files -> its folder
@@ -304,12 +348,20 @@ class _Parts(sitter.Parts):
                 self.targets.setdefault(target.name, target)
                 if target.problem:
                     whose = target.name or "(unnamed target)"
-                    self.problems.append(Unreadable(package.file, target.line, whose))
+                    why = _why(target)
+                    self.problems.append(Unreadable(package.file, target.line, whose, why=why))
                     continue
                 folder = _folder(home, target, len(built) == 1)
                 if folder is None or not folder.is_dir():
                     continue
                 apart.append(folder)
+                tests = f"{folder.relative_to(self.root).as_posix()}/x.swift"
+                if target.kind == "testTarget" and not _is_test_path(tests):
+                    why = f"test target {target.name} is in no folder named or ending in Tests"
+                    self.problems.append(
+                        Unreadable(package.file, target.line, target.name, why=why)
+                    )
+                    continue
                 self.folders[target.name] = folder
                 if target.kind == "target":
                     self.add(target.name, folder)
@@ -366,6 +418,25 @@ def _doc(node: Node) -> str:
     return sitter.first_sentence(said)
 
 
+def _signature(node: Node) -> str:
+    """What a declaration says between its name and its body, on one line, cut: a
+    function's generics, parameters, effects and result (an initializer's and a subscript's
+    from their keyword), a type's generics, conformances and constraints, a macro's
+    parameters and result."""
+    if node.type in ("init_declaration", "subscript_declaration"):
+        keyword = "init" if node.type == "init_declaration" else "subscript"
+        start = next(c for c in node.children if c.type == keyword).end_byte
+    else:
+        named = node.child_by_field_name("name")
+        if node.type == "macro_declaration":
+            named = next(c for c in node.named_children if c.type == "simple_identifier")
+        start = named.end_byte
+    body = node.child_by_field_name("definition") or _body(node)
+    end = body.start_byte if body is not None else node.end_byte
+    written = node.text[start - node.start_byte : end - node.start_byte]
+    return sitter.one_line(written.decode("utf-8", "replace").strip().removesuffix("="))
+
+
 def _body(node: Node) -> Node | None:
     return node.child_by_field_name("body") or next(
         (c for c in node.named_children if c.type in ("function_body", "computed_property")),
@@ -373,50 +444,24 @@ def _body(node: Node) -> Node | None:
     )
 
 
-def _signature(node: Node) -> str:
-    """A function's generics, parameters, effects and result, or an initializer's, on one
-    line, cut: from after its name to its body."""
-    if node.type == "init_declaration":
-        start = next(c for c in node.children if c.type == "init").end_byte
-    else:
-        start = node.child_by_field_name("name").end_byte
-    body = _body(node)
-    end = body.start_byte if body is not None else node.end_byte
-    written = node.text[start - node.start_byte : end - node.start_byte]
-    return sitter.one_line(written.decode("utf-8", "replace").strip())
-
-
 def _property(node: Node) -> tuple[str, str]:
     """A property's name and its signature: its written type (`: String`), with
-    `{ get }` or `{ get set }` when it is computed; "" when no type is written."""
-    name = _text(node.child_by_field_name("name"))
+    `{ get }` or `{ get set }` when it is computed or a protocol asks for it; "" when no
+    type is written."""
+    pattern = node.child_by_field_name("name")
+    bound = next((n for n in _nodes(pattern) if n.type == "simple_identifier"), pattern)
     typed = next((c for c in node.named_children if c.type == "type_annotation"), None)
     signature = sitter.one_line(_text(typed)) if typed is not None else ""
     computed = node.child_by_field_name("computed_value")
-    if computed is not None and signature:
+    asked = next(
+        (c for c in node.named_children if c.type == "protocol_property_requirements"), None
+    )
+    if asked is not None and signature:
+        signature += " " + sitter.one_line(_text(asked))
+    elif computed is not None and signature:
         setter = any(n.type == "computed_setter" for n in _nodes(computed))
         signature += " { get set }" if setter else " { get }"
-    return name, signature
-
-
-def _member(node: Node, owner: str, file: str) -> Symbol | None:
-    """A member of a type as the part offers it: a method, initializer or property."""
-    if node.type in ("function_declaration", "protocol_function_declaration"):
-        name = _text(node.child_by_field_name("name"))
-        return Symbol(
-            f"{owner}.{name}", "method", _signature(node), _doc(node), False, file, _line(node)
-        )
-    if node.type == "init_declaration":
-        return Symbol(
-            f"{owner}.init", "method", _signature(node), _doc(node), False, file, _line(node)
-        )
-    if node.type in ("property_declaration", "protocol_property_declaration"):
-        name, signature = _property(node)
-        return Symbol(f"{owner}.{name}", "field", signature, _doc(node), False, file, _line(node))
-    if node.type == "enum_entry":
-        name = _text(node.child_by_field_name("name"))
-        return Symbol(f"{owner}.{name}", "field", "", _doc(node), False, file, _line(node))
-    return None
+    return _text(bound), signature
 
 
 def _offered(node: Node, default: bool) -> bool:
@@ -426,37 +471,86 @@ def _offered(node: Node, default: bool) -> bool:
     return any(m in OFFERED for m in said) or default and not any(m in KEPT for m in said)
 
 
+def _symbol(name: str, kind: str, node: Node, file: str, signature: str = "") -> Symbol:
+    return Symbol(name, kind, signature, _doc(node), False, file, _line(node))
+
+
+def _type(node: Node, name: str, file: str, public: bool) -> list[Symbol]:
+    """A type and its members as the part offers them: the type when it is public (an
+    extension is no type of its own), and its public members, those of a public extension
+    or protocol unless they keep themselves back, under `name`."""
+    found = []
+    extension = _kind(node) == "extension"
+    if public and not extension:
+        found.append(_symbol(name, "class", node, file, _signature(node)))
+    if not public and not extension:
+        return found
+    inherited = public and (extension or node.type == "protocol_declaration")
+    body = node.child_by_field_name("body")
+    for member in body.named_children if body is not None else ():
+        if member.type == "enum_entry":
+            found += _cases(member, name, file) if public else []
+        elif _offered(member, inherited) or member.type == "associatedtype_declaration" and public:
+            found += _member(member, name, file)
+    return found
+
+
+def _cases(entry: Node, owner: str, file: str) -> list[Symbol]:
+    """Each case an `enum_entry` names, with the values it carries as its signature."""
+    found: list[Symbol] = []
+    for index, child in enumerate(entry.children):
+        field = entry.field_name_for_child(index)
+        if field == "name":
+            found.append(_symbol(f"{owner}.{_text(child)}", "field", entry, file))
+        elif field == "data_contents" and found:
+            last = found[-1]
+            found[-1] = Symbol(last.name, last.kind, _text(child), last.doc, False, file, last.line)
+    return found
+
+
+def _member(node: Node, owner: str, file: str) -> list[Symbol]:
+    """A member of a type as the part offers it: a method, initializer, subscript,
+    property, nested type or typealias."""
+    kind = node.type
+    if kind in ("function_declaration", "protocol_function_declaration"):
+        name = f"{owner}.{_text(node.child_by_field_name('name'))}"
+        return [_symbol(name, "method", node, file, _signature(node))]
+    if kind in ("init_declaration", "subscript_declaration"):
+        keyword = "init" if kind == "init_declaration" else "subscript"
+        return [_symbol(f"{owner}.{keyword}", "method", node, file, _signature(node))]
+    if kind in ("property_declaration", "protocol_property_declaration"):
+        name, signature = _property(node)
+        return [_symbol(f"{owner}.{name}", "field", node, file, signature)]
+    if kind in ("typealias_declaration", "associatedtype_declaration"):
+        name = f"{owner}.{_text(node.child_by_field_name('name'))}"
+        return [_symbol(name, "type", node, file)]
+    if kind in ("class_declaration", "protocol_declaration"):
+        name = f"{owner}.{_text(node.child_by_field_name('name'))}"
+        return _type(node, name, file, True)
+    return []
+
+
 def _symbols(roots: dict[str, Node]) -> list[Symbol]:
-    """The public top-level functions, types with their public members, typealiases and
-    values of a part; the public members of its extensions, under the type extended."""
+    """The public top-level functions, macros, types with their public members,
+    typealiases and values of a part; the public members of its extensions, under the
+    type extended."""
     found = []
     for file, root in roots.items():
         for top in root.named_children:
             if top.type == "function_declaration" and _offered(top, False):
                 name = _text(top.child_by_field_name("name"))
-                found.append(
-                    Symbol(name, "function", _signature(top), _doc(top), False, file, _line(top))
-                )
+                found.append(_symbol(name, "function", top, file, _signature(top)))
+            elif top.type == "macro_declaration" and _offered(top, False):
+                name = _text(next(c for c in top.named_children if c.type == "simple_identifier"))
+                found.append(_symbol(name, "function", top, file, _signature(top)))
             elif top.type in ("class_declaration", "protocol_declaration"):
-                extension = _kind(top) == "extension"
-                public = _offered(top, False)
                 name = _text(top.child_by_field_name("name"))
-                if public and not extension:
-                    found.append(Symbol(name, "class", "", _doc(top), False, file, _line(top)))
-                if not public and not extension:
-                    continue
-                body = top.child_by_field_name("body")
-                inherited = public and (extension or top.type == "protocol_declaration")
-                for member in body.named_children if body is not None else ():
-                    if member.type == "enum_entry" and public or _offered(member, inherited):
-                        symbol = _member(member, name, file)
-                        found += [symbol] if symbol else []
+                found += _type(top, name, file, _offered(top, False))
             elif top.type == "typealias_declaration" and _offered(top, False):
-                name = _text(top.child_by_field_name("name"))
-                found.append(Symbol(name, "type", "", _doc(top), False, file, _line(top)))
+                found.append(_symbol(_text(top.child_by_field_name("name")), "type", top, file))
             elif top.type == "property_declaration" and _offered(top, False):
                 name, signature = _property(top)
-                found.append(Symbol(name, "value", signature, _doc(top), False, file, _line(top)))
+                found.append(_symbol(name, "value", top, file, signature))
     return found
 
 
@@ -859,9 +953,9 @@ class Swift(sitter.Language):
         file = tree.layout.get("package_file", MANIFEST)
         manifest = tree.root / file
         text = manifest.read_text(encoding="utf-8") if manifest.is_file() else ""
-        written = re.search(r"\btargets:\s*\[", text)
+        listed = _targets_list(SYNTAX.parser.parse(text.encode("utf-8")).root_node)
         source = f"/// {purpose}\n"
-        if written is None:
+        if listed is None or listed.type != "array_literal":
             package = (
                 "// swift-tools-version: 5.9\nimport PackageDescription\n\n"
                 f'let package = Package(\n    name: "{name}",\n'
@@ -870,9 +964,10 @@ class Swift(sitter.Language):
             )
             return {f"{name}/{MANIFEST}": package, f"{name}/Sources/{name}/{name}.swift": source}
         home = os.path.relpath(os.path.dirname(os.path.normpath(file)) or ".", tree.module_root)
-        added = (
-            text[: written.end()] + f'\n        .target(name: "{name}"),' + text[written.end() :]
-        )
+        written = text.encode("utf-8")
+        at_list = listed.start_byte + 1  # past its `[`
+        line = f'\n        .target(name: "{name}"),'.encode()
+        added = (written[:at_list] + line + written[at_list:]).decode("utf-8")
         at = "" if home == "." else f"{home}/"
         return {f"{at}{MANIFEST}": added, f"{at}Sources/{name}/{name}.swift": source}
 

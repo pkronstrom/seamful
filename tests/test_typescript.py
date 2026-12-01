@@ -341,3 +341,10 @@ def test_line_comments_directly_above_describe_a_declaration(app):
         "Added": "Adds one.",
         "both": "The doc comment wins.",
     }
+
+
+def test_an_error_in_a_namespace_is_no_error_in_a_body(app):
+    odd = "export namespace N {\n  export function f( { }\n  export function g() {}\n}\n"
+    write(app, "src/odd.ts", odd)
+    found = typescript.extract_typescript(Tree(app, LAYOUT))
+    assert [(u.file, u.part) for u in found.unreadable] == [("src/odd.ts", "odd")]

@@ -33,9 +33,17 @@ FS = {"fs", "node:fs", "fs/promises", "node:fs/promises"}
 SQL_CALLS = {"run", "exec", "prepare", "query"}
 _SYNTAX = {
     "ts": sitter.Syntax(
-        "typescript", tree_sitter_typescript.language_typescript(), ("statement_block",)
+        "typescript",
+        tree_sitter_typescript.language_typescript(),
+        ("statement_block",),
+        ("internal_module", "module"),
     ),
-    "tsx": sitter.Syntax("tsx", tree_sitter_typescript.language_tsx(), ("statement_block",)),
+    "tsx": sitter.Syntax(
+        "tsx",
+        tree_sitter_typescript.language_tsx(),
+        ("statement_block",),
+        ("internal_module", "module"),
+    ),
 }
 
 

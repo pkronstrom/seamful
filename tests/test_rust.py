@@ -407,3 +407,9 @@ def test_the_unit_may_be_named(workspace):
     assert [m.name for m in found.modules] == ["(root)", "disk", "item"]
     with pytest.raises(Exception, match="unit is crate, module or auto, not modules"):
         rust.extract(Tree(workspace, LAYOUT | {"unit": "modules"}))
+
+
+def test_a_token_missing_from_a_declaration_is_unreadable(app):
+    write(app, "src/store/odd.rs", "pub fn f(a: i32 {\n}\n")
+    found = rust.extract(Tree(app, LAYOUT))
+    assert [(u.file, u.part) for u in found.unreadable] == [("src/store/odd.rs", "store")]

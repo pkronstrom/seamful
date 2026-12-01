@@ -50,10 +50,11 @@ class Syntax:
     """One grammar, named for the cache of what it parsed, with the nodes that are bodies in
     it: an error inside one leaves what the file declares as it is."""
 
-    def __init__(self, name: str, grammar, bodies: tuple[str, ...]):
+    def __init__(self, name: str, grammar, bodies: tuple[str, ...], declaring: tuple = ()):
         self.name = name
         self.parser = Parser(Grammar(grammar))
         self.bodies = bodies
+        self.declaring = declaring  # what a body under one of these declares: no body then
 
     def parse(
         self,
@@ -88,18 +89,25 @@ class Syntax:
         return parsed
 
     def _in_bodies(self, root: Node) -> bool:
-        """Whether every error is inside a body and no `}` is missing: recovery that folds
-        the declarations after a broken body into it leaves its `}` missing."""
+        """Whether every error and every missing token is inside a body and no `}` is
+        missing: recovery that folds the declarations after a broken body into it leaves
+        its `}` missing."""
         for node in nodes(root):
             if node.is_missing and node.type == "}":
                 return False
-            if node.type == "ERROR":
-                above = node.parent
-                while above is not None and above.type not in self.bodies:
-                    above = above.parent
-                if above is None:
-                    return False
+            if (node.type == "ERROR" or node.is_missing) and not self._in_body(node):
+                return False
         return True
+
+    def _in_body(self, node: Node) -> bool:
+        above = node.parent
+        while above is not None:
+            if above.type in self.bodies and (
+                above.parent is None or above.parent.type not in self.declaring
+            ):
+                return True
+            above = above.parent
+        return False
 
     def comments(self, text: str) -> list[tuple[int, bool, str]]:
         """(line, alone on its line, the comment from its marker on) of each comment."""

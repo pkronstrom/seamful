@@ -67,6 +67,7 @@ class Unreadable:
     part: str | None = None  # the part it is a file of, ROOT for the entry point; None: none
     # read after all: every error is inside a body and no `}` is missing, so its shape holds
     read: bool = False
+    why: str = ""  # what in it cannot be read, when it is valid source and still cannot be
 
 
 @dataclass(frozen=True)
@@ -157,13 +158,17 @@ def structure_findings(app_map: AppMap, bones, layout: dict | None = None) -> li
     for skipped in app_map.unreadable:
         # a shape must not silently leave out a file of a part; outside any part it may
         whose = "the entry point" if skipped.part == ROOT else skipped.part
+        said = (
+            f"{skipped.file} line {skipped.line}: {skipped.why}, which seamful cannot read"
+            if skipped.why
+            else f"{skipped.file} is not valid {title} "
+            f"({f'line {skipped.line}' if skipped.line else 'not text'}) and was skipped"
+        )
         findings.append(
             Finding(
                 "unreadable",
                 "fail" if skipped.part else "warn",
-                f"{skipped.file} is not valid {title} "
-                f"({f'line {skipped.line}' if skipped.line else 'not text'}) and was skipped"
-                + (f": {whose}'s shape would leave it out" if skipped.part else ""),
+                said + (f": {whose}'s shape would leave it out" if skipped.part else ""),
                 subject=skipped.file,
             )
         )

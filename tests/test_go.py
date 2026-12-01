@@ -317,3 +317,9 @@ def test_check_and_view(agreed, run):
     page = agreed.parent / "view.html"
     assert run("view", "--no-open", "--out", str(page))[0] == 0
     assert "keeps the items" in page.read_text().lower()
+
+
+def test_a_token_missing_from_a_declaration_is_unreadable(app):
+    write(app, "store/odd.go", "package store\n\nfunc F(a int {\n}\n")
+    found = go.extract(Tree(app, LAYOUT))
+    assert [(u.file, u.part) for u in found.unreadable] == [("store/odd.go", "store")]

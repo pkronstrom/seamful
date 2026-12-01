@@ -4,6 +4,8 @@ import PackageDescription
 let package = Package(
     name: "Shop",
     platforms: [.iOS("17.0"), .macOS(.v14)],
+    // targets: [ are below; the products come first
+    products: [.library(name: "Web", targets: ["Web"])],
     dependencies: [
         .package(path: "Packages/StoreKit"),
         .package(path: "Packages/Gone"),
@@ -23,7 +25,7 @@ let package = Package(
         ]),
         .target(name: "Legacy", exclude: ["Old.swift"]),
         .systemLibrary(name: "CZlib"),
-        .testTarget(name: "WebTests", dependencies: ["Web"]),
+        .testTarget(name: "WebTests", dependencies: [.target(name: "Web")]),
         .testTarget(name: "ReportChecks", dependencies: [
             "Report",
             .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),

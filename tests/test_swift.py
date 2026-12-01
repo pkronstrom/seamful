@@ -89,7 +89,7 @@ def test_a_part_is_a_swift_target_named_by_its_module(mapped):
 
 def test_a_target_that_narrows_its_files_is_unreadable_on_its_manifest_line(mapped):
     assert [(u.file, u.line, u.part) for u in mapped.unreadable] == [
-        ("Package.swift", 24, "Legacy")
+        ("Package.swift", 26, "Legacy")
     ]
 
 
@@ -366,7 +366,10 @@ def test_a_target_that_narrows_its_files_fails_check(repo, run):
     _no_commands(repo)
     code, out, _ = run("check")
     assert code != 0
-    assert "Package.swift is not valid Swift (line 24)" in out and "Legacy" in out
+    assert (
+        "Package.swift line 26: target Legacy narrows its files with `exclude:`, "
+        "which seamful cannot read" in out
+    )
 
 
 def test_check_and_view(agreed, run):
@@ -375,3 +378,106 @@ def test_check_and_view(agreed, run):
     page = agreed.parent / "view.html"
     assert run("view", "--no-open", "--out", str(page))[0] == 0
     assert "serves the shop" in page.read_text().lower()
+
+
+# ---------- what the final review found ----------
+
+
+def test_a_target_named_as_a_dependency_or_a_plugin_is_no_declaration():
+    text = (
+        'let package = Package(name: "P", targets: [\n'
+        '    .target(name: "Web", plugins: [.plugin(name: "Lint", package: "lint")]),\n'
+        '    .testTarget(name: "WebTests", dependencies: [.target(name: "Web")]),\n'
+        "])\n"
+    )
+    package = swift._manifest(text, "Package.swift")
+    assert [t.name for t in package.targets] == ["Web", "WebTests"]
+
+
+def test_a_target_the_targets_list_does_not_write_out_is_a_problem():
+    text = (
+        'let core = Target.target(name: "Core")\n'
+        'let package = Package(name: "P", targets: [core])\n'
+    )
+    package = swift._manifest(text, "Package.swift")
+    assert [(t.name, t.problem) for t in package.targets] == [("", "computed target")]
+
+
+def test_a_new_part_goes_into_the_targets_list_not_the_products(app):
+    made = swift.LANGUAGE.new_part(Tree(app, LAYOUT), "Pay", "Takes the payments")
+    text = made["Package.swift"]
+    assert 'products: [.library(name: "Web", targets: ["Web"])],' in text
+    assert "// targets: [ are below" in text
+    package = swift._manifest(text, "Package.swift")
+    assert "Pay" in [t.name for t in package.targets]
+    targets = text.index("    targets: [")
+    assert text.index('.target(name: "Pay")') > targets
+    assert made["Sources/Pay/Pay.swift"] == "/// Takes the payments\n"
+
+
+def test_a_product_of_a_local_package_is_no_dependency(app):
+    kit = app / "Packages/StoreKit/Package.swift"
+    kit.write_text(kit.read_text().replace('.library(name: "Store"', '.library(name: "StoreLib"'))
+    root = app / "Package.swift"
+    root.write_text(
+        root.read_text().replace(
+            '.product(name: "Store", package: "StoreKit")',
+            '.product(name: "StoreLib", package: "StoreKit")',
+        )
+    )
+    found = swift.settings("./Package.swift", weight.reader(app))
+    assert found["dependencies"] == ["ArgumentParser", "Collections"]
+
+
+def test_a_test_target_outside_a_tests_folder_is_a_problem(app):
+    root = app / "Package.swift"
+    root.write_text(
+        root.read_text().replace(
+            '.testTarget(name: "UseTests", dependencies: ["Web", "Report", "Store"]),',
+            '.testTarget(name: "UseTests", dependencies: ["Web"], path: "Checks/Use"),',
+        )
+    )
+    write(app, "Checks/Use/UseTests.swift", "import Testing\n@Test func uses() {}\n")
+    found = swift.extract(Tree(app, LAYOUT))
+    assert ("Package.swift", "UseTests") in {(u.file, u.part) for u in found.unreadable}
+
+
+def test_the_app_can_sit_in_a_folder_of_the_repository(tmp_path):
+    shutil.copytree(APP, tmp_path / "ios")
+    layout = LAYOUT | {"module_root": "ios", "package_file": "ios/Package.swift"}
+    found = swift.extract(Tree(tmp_path, layout))
+    assert [m.name for m in found.modules] == ["(root)", "Report", "Store", "Web"]
+    assert found.part_of("ios/App/ShopApp.swift") == "(root)"
+
+
+def test_a_package_file_that_is_not_there_says_so(app):
+    layout = LAYOUT | {"package_file": "./Nope/Package.swift"}
+    with pytest.raises(SeamfulError, match="Nope/Package.swift"):
+        swift.extract(Tree(app, layout))
+
+
+def test_a_manifest_problem_says_why(mapped):
+    legacy = next(u for u in mapped.unreadable if u.part == "Legacy")
+    assert legacy.why == "target Legacy narrows its files with `exclude:`"
+
+
+def test_a_token_missing_from_a_declaration_is_unreadable(app):
+    write(app, "Sources/Web/Odd.swift", "public func f(a: Int {\n}\n\npublic var x: [Int]\n")
+    found = swift.extract(Tree(app, LAYOUT))
+    assert ("Sources/Web/Odd.swift", "Web") in {(u.file, u.part) for u in found.unreadable}
+
+
+def test_a_part_offers_the_whole_of_its_public_types(mapped):
+    store = {(s.kind, s.name, s.signature) for s in mapped.module("Store").symbols}
+    assert ("class", "Item", ": Codable") in store
+    assert ("class", "Rack", "<Element>: Shelf where Element: Codable") in store
+    assert ("field", "Shelf.count", ": Int { get }") in store
+    assert ("type", "Shelf.Element", "") in store
+    assert ("method", "Shelf.item", "(at index: Int) -> Item") in store
+    assert ("method", "Rack.subscript", "(index: Int) -> Item") in store
+    assert ("class", "Rack.Slot", "") in store
+    assert ("field", "Rack.Slot.row", ": Int") in store
+    assert ("type", "Rack.Row", "") in store
+    assert {("field", "Size.small", ""), ("field", "Size.large", "")} <= store
+    assert ("field", "Size.custom", "(Int)") in store
+    assert ("function", "stringify", "<T>(_ value: T) -> (T, String)") in store
