@@ -198,3 +198,42 @@ def test_the_tests_that_import_a_part(app):
 def test_the_modules_a_file_imports(app):
     found = swift.imported_packages(app, [app / "Sources/shop/main.swift"])
     assert found == {"ArgumentParser", "Store", "Web"}
+
+
+def test_plain_writes_name_their_table(mapped):
+    writes = mapped.module("Store").writes
+    assert {file for file, _, _ in writes} == {"Packages/StoreKit/Sources/Store.swift"}
+    assert sorted(table for _, _, table in writes) == ["", "items"]
+
+
+def test_a_write_through_a_file_handle_or_file_manager(app):
+    write(
+        app,
+        "Sources/Web/Save.swift",
+        "import Foundation\n\nfunc save(u: URL) throws {\n"
+        "    let h = try FileHandle(forWritingTo: u)\n"
+        '    FileManager.default.createFile(atPath: "x", contents: nil)\n'
+        "    let s = try String(contentsOf: u)\n    _ = h\n    _ = s\n}\n",
+    )
+    found = swift.extract(Tree(app, LAYOUT))
+    saves = [(line, table) for file, line, table in found.module("Web").writes if "Save" in file]
+    assert saves == [(4, ""), (5, "")]
+
+
+def test_what_starts_the_app(app):
+    found = swift._entries(Tree(app, LAYOUT), [])
+    assert {(e["part"], e["name"], e["file"], e["how"]) for e in found} == {
+        ("entry", "ShopApp", "App/ShopApp.swift", "@main"),
+        ("entry", "AddItemIntent.perform", "App/Intents.swift", "AppIntent"),
+        ("entry", "ShopShortcuts.appShortcuts", "App/Intents.swift", "AppShortcutsProvider"),
+        ("entry", "Shop.run", "Sources/shop/main.swift", "ParsableCommand"),
+        ("entry", "main", "Sources/shop/main.swift", "the shop command"),
+    }
+    assert swift.started(app, LAYOUT, swift.extract(Tree(app, LAYOUT))) == {
+        "(root)": ["the shop command", "the ShopApp app"]
+    }
+
+
+def test_definitions_are_the_functions_and_types_of_a_file(app):
+    spans = swift.definitions(app / "Packages/StoreKit/Sources/Store.swift")
+    assert {first for first, _, _ in spans} >= {6, 10, 15}

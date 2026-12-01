@@ -15,8 +15,8 @@ import tree_sitter_swift
 from tree_sitter import Node
 
 from seamful.appmap import ROOT, AppMap, Site, Symbol, Unreadable
-from seamful.extract import sitter
-from seamful.extract.contract import Reach, Tree, Use
+from seamful.extract import sitter, sql
+from seamful.extract.contract import Reach, Span, Tree, Use
 from seamful.extract.sitter import Import, inside
 from seamful.extract.sitter import line as _line
 from seamful.extract.sitter import nodes as _nodes
@@ -36,6 +36,16 @@ OFFERED = ("public", "open", "package")
 KEPT = ("private", "fileprivate", "internal")
 FUNCTIONS = ("function_declaration", "init_declaration")
 NAMES = ("simple_identifier", "type_identifier")
+SQL_CALLS = {"execute", "statement", "prepare", "sqlite3_exec", "sqlite3_prepare"}
+SQL_CALLS |= {"sqlite3_prepare_v2", "sqlite3_prepare_v3"}
+STRINGS = ("line_string_literal", "multi_line_string_literal")
+# a type that conforms to one of these is started from outside, at this member
+STARTED = {
+    "AppIntent": "perform",
+    "AppShortcutsProvider": "appShortcuts",
+    "ParsableCommand": "run",
+    "AsyncParsableCommand": "run",
+}
 DECLARATIONS = ("function_declaration", "class_declaration", "protocol_declaration")
 DECLARATIONS += ("typealias_declaration", "property_declaration")
 
@@ -580,6 +590,144 @@ class _Reader(sitter.Reader):
         return {part: sorted(files) for part, files in sorted(super().tests_importing().items())}
 
 
+# ---------- writes ----------
+
+
+def _given(call: Node) -> list[tuple[str, Node]]:
+    """A call's arguments in order: (label, or "", value)."""
+    suffix = next((c for c in call.named_children if c.type == "call_suffix"), None)
+    arguments = next((c for c in suffix.named_children if c.type == "value_arguments"), None)
+    found = []
+    for argument in arguments.named_children if arguments is not None else ():
+        label, value = argument.child_by_field_name("name"), argument.child_by_field_name("value")
+        if value is not None:
+            found.append((_text(label) if label is not None else "", value))
+    return found
+
+
+def _string(node: Node) -> str | None:
+    """The text of a string literal with nothing put into it; None for anything else."""
+    if node.type not in STRINGS:
+        return None
+    if any(child.type == "interpolated_expression" for child in node.named_children):
+        return None
+    return _text(node).strip('"')
+
+
+def _writes(root: Node) -> list[tuple[int, str]]:
+    """(line, table) for each line that plainly writes a file or a database: `.write(to:)`,
+    `createFile`, `FileHandle(forWritingTo:)` or `(forUpdating:)`; `execute`, `statement`,
+    `prepare`, `sqlite3_exec` or `sqlite3_prepare*` given a literal statement that changes
+    what is stored. The table each statement names, or ""."""
+    found = []
+    for call in (n for n in _nodes(root) if n.type == "call_expression"):
+        if not any(c.type == "call_suffix" for c in call.named_children):
+            continue
+        called = _text(call.named_children[0]).rpartition(".")[2]
+        given = _given(call)
+        first = given[0][0] if given else ""
+        if (
+            called == "write"
+            and first == "to"
+            or called == "createFile"
+            or called == "FileHandle"
+            and first in ("forWritingTo", "forUpdating", "forWritingAtPath", "forUpdatingAtPath")
+        ):
+            found.append((_line(call), ""))
+        elif called in SQL_CALLS:
+            said = next((t for _, v in given if (t := _string(v)) is not None), "")
+            found += sql.written(_line(call), said)
+    return found
+
+
+# ---------- entries ----------
+
+
+def _inherits(top: Node) -> list[str]:
+    """What a type conforms to or inherits from, as written."""
+    return [
+        _text(c.child_by_field_name("inherits_from"))
+        for c in top.named_children
+        if c.type == "inheritance_specifier"
+    ]
+
+
+def _started(root: Node) -> list[tuple[str, Node, str]]:
+    """(name, the node, how) for each declaration something outside starts: a `@main`
+    type; and the member at which a type that conforms to `AppIntent` (or a protocol whose
+    name ends in `Intent`), `AppShortcutsProvider`, `ParsableCommand` or
+    `AsyncParsableCommand` is started."""
+    found = []
+    for top in root.named_children:
+        if top.type != "class_declaration" or _kind(top) == "extension":
+            continue
+        name = _text(top.child_by_field_name("name"))
+        if "@main" in _modifiers(top):
+            found.append((name, top, "@main"))
+        for said in _inherits(top):
+            how = "AppIntent" if said.endswith("Intent") else said
+            member = STARTED.get(how)
+            body = top.child_by_field_name("body")
+            for inner in body.named_children if member and body is not None else ():
+                if _declared_member(inner) == member:
+                    found.append((f"{name}.{member}", inner, how))
+                    break
+    return found
+
+
+def _declared_member(node: Node) -> str:
+    if node.type == "function_declaration":
+        return _text(node.child_by_field_name("name"))
+    if node.type == "property_declaration":
+        return _property(node)[0]
+    return ""
+
+
+def _entries(tree: Tree, pointers: list) -> list[dict]:
+    """{part, name, file, line, how, uses, no_use} for each declaration something outside
+    starts (`_started`), and the whole of each executable target, as its command."""
+    reader = _Reader(tree)
+
+    def found():
+        for target, files in reader.parts.executables.items():
+            for path in files:
+                parsed = reader.parse(path)
+                if path.name == "main.swift" and parsed is not None:
+                    yield ROOT, "main", reader.relative(path), parsed, f"the {target} command"
+        for part, path in reader.parts.files():
+            parsed = reader.parse(path)
+            for name, node, how in _started(parsed) if parsed is not None else ():
+                yield part, name, reader.relative(path), node, how
+
+    return sitter.entries(found(), pointers)
+
+
+def entries(root: Path, manifest, pointers: list) -> list[dict]:
+    from seamful.extract import tree_of
+
+    tree = tree_of(root, manifest)
+    return _entries(tree, pointers) if tree is not None else []
+
+
+def started(root: Path, layout: dict, app_map: AppMap) -> dict[str, list[str]]:
+    """The entry point -> `the <name> command` for each executable target, and `the <name>
+    app` for each `@main` type that is a SwiftUI `App`."""
+    reader = _Reader(Tree(root, layout))
+    said = [f"the {target} command" for target in reader.parts.executables]
+    for _, path in (f for f in reader.parts.files() if f[0] == ROOT):
+        parsed = reader.parse(path)
+        for top in parsed.named_children if parsed is not None else ():
+            if top.type == "class_declaration" and "@main" in _modifiers(top):
+                if "App" in _inherits(top):
+                    said.append(f"the {_text(top.child_by_field_name('name'))} app")
+    return {ROOT: said} if said else {}
+
+
+def definitions(path: Path) -> list[Span]:
+    kinds = (*FUNCTIONS, "class_declaration", "protocol_declaration", "lambda_literal")
+    return SYNTAX.definitions(path, kinds)
+
+
 # ---------- the map ----------
 
 
@@ -600,11 +748,12 @@ def extract(tree: Tree) -> AppMap:
             for said, _, target in reader.targets(path, root):
                 if target is not None and target != name:
                     where.append(Site(target, relative, said.line, False, said.names))
+        writes = [(file, *write) for file, root in roots.items() for write in _writes(root)]
         symbols = [] if name == ROOT else _symbols(roots)
         own = tuple(reader.relative(p) for p in files) if name == ROOT else ()
         doc = "" if name == ROOT else _part_doc(name, roots)
         at = reader.relative(home)
-        result.append(sitter.module(name, at, symbols, where, functions, False, [], doc, own))
+        result.append(sitter.module(name, at, symbols, where, functions, False, writes, doc, own))
     return sitter.app_map(result, skipped)
 
 
