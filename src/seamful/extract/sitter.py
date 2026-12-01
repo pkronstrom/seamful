@@ -46,11 +46,13 @@ _PARSED: dict[tuple[str, bytes], Node | tuple[int | None]] = {}
 
 
 class Syntax:
-    """One grammar, named for the cache of what it parsed."""
+    """One grammar, named for the cache of what it parsed, with the nodes that are bodies in
+    it: an error inside one leaves what the file declares as it is."""
 
-    def __init__(self, name: str, grammar):
+    def __init__(self, name: str, grammar, bodies: tuple[str, ...]):
         self.name = name
         self.parser = Parser(Grammar(grammar))
+        self.bodies = bodies
 
     def parse(
         self,
@@ -60,7 +62,8 @@ class Syntax:
         part: str | None = None,
     ) -> Node | None:
         """The file's tree; None for a file that is not valid in this grammar, which is
-        noted in `skipped` when that is given, with the `part` it is a file of."""
+        noted in `skipped` when that is given, with the `part` it is a file of. A file whose
+        errors are all inside bodies, with no `}` missing, is read, and noted as read."""
         source = path.read_bytes()
         key = (self.name, source)
         if key not in _PARSED:
@@ -70,13 +73,32 @@ class Syntax:
                 _PARSED[key] = (None,)
             else:
                 root = self.parser.parse(source).root_node
-                _PARSED[key] = (error_line(root),) if root.has_error else root
+                if not root.has_error:
+                    _PARSED[key] = root
+                elif self._in_bodies(root):
+                    _PARSED[key] = (error_line(root), root)
+                else:
+                    _PARSED[key] = (error_line(root),)
         parsed = _PARSED[key]
         if isinstance(parsed, tuple):
             if skipped is not None:
-                skipped.append(Unreadable(relative, parsed[0], part))
-            return None
+                skipped.append(Unreadable(relative, parsed[0], part, len(parsed) > 1))
+            return parsed[1] if len(parsed) > 1 else None
         return parsed
+
+    def _in_bodies(self, root: Node) -> bool:
+        """Whether every error is inside a body and no `}` is missing: recovery that folds
+        the declarations after a broken body into it leaves its `}` missing."""
+        for node in nodes(root):
+            if node.is_missing and node.type == "}":
+                return False
+            if node.type == "ERROR":
+                above = node.parent
+                while above is not None and above.type not in self.bodies:
+                    above = above.parent
+                if above is None:
+                    return False
+        return True
 
     def comments(self, text: str) -> list[tuple[int, bool, str]]:
         """(line, alone on its line, the comment from its marker on) of each comment."""
@@ -386,8 +408,14 @@ def module(
 
 
 def app_map(found: list[Module], skipped: list[Unreadable]) -> AppMap:
+    """The map of these parts, with the files skipped, and those read around an error."""
     found.sort(key=lambda m: (m.name != ROOT, m.name))
-    return AppMap(tuple(found), tuple(sorted(skipped, key=lambda s: s.file)))
+    skipped = sorted(skipped, key=lambda s: s.file)
+    return AppMap(
+        tuple(found),
+        tuple(s for s in skipped if not s.read),
+        tuple(s for s in skipped if s.read),
+    )
 
 
 def in_signatures(module: Module, roots: dict[str, Node], shows: dict[str, tuple]) -> set[str]:

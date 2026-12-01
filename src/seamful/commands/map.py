@@ -46,7 +46,8 @@ def configure(parser, name) -> None:
 # of a part, what `map --json` leaves to its card
 ON_THE_CARD = ("part_of", "files", "tested_by", "symbols")
 # of the overview, what `map` prints
-PRINTED = ("project", "recipes", "outside", "uses", "ignored", "outside_code", "unread_source")
+PRINTED = ("project", "recipes", "outside", "uses", "ignored", "read_around", "outside_code")
+PRINTED += ("unread_source",)
 PRINTED += ("outside_pointers", "findings", "misfits", "fits", "groups", "agreements", "trend")
 PRINTED += (*HEADINGS, "next", "weight")
 
@@ -63,6 +64,7 @@ SPREAD = 10  # how many agreed changes back the parts each touched are summed up
 
 def _overview_text(data: dict) -> str:
     lines = ["Parts", *mapview.parts_table(data), *mapview.ignored(data)]
+    lines += mapview.read_around(data)
     lines += [] if data["described"] else mapview.who_imports_whom(data)
     lines += mapview.outside_code(data)
     lines.append("Shapes")

@@ -65,12 +65,15 @@ class Unreadable:
     file: str  # relative to the project root, posix
     line: int | None  # where reading it stopped; None when it is not text
     part: str | None = None  # the part it is a file of, ROOT for the entry point; None: none
+    # read after all: every error is inside a body and no `}` is missing, so its shape holds
+    read: bool = False
 
 
 @dataclass(frozen=True)
 class AppMap:
     modules: tuple[Module, ...]  # sorted by name, ROOT first
     unreadable: tuple[Unreadable, ...] = ()  # by file
+    read_around: tuple[Unreadable, ...] = ()  # read around a parse error in a body, by file
 
     def module(self, name: str) -> Module | None:
         return next((m for m in self.modules if m.name == name), None)

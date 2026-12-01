@@ -399,6 +399,7 @@ def test_map_overview(run, todo_project):
         "uses",
         "shapes",
         "ignored",
+        "read_around",
         "outside_code",
         "unread_source",
         "outside_pointers",

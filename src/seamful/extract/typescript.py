@@ -32,8 +32,10 @@ FILE_WRITES = {"writeFile", "writeFileSync", "appendFile", "appendFileSync", "cr
 FS = {"fs", "node:fs", "fs/promises", "node:fs/promises"}
 SQL_CALLS = {"run", "exec", "prepare", "query"}
 _SYNTAX = {
-    "ts": sitter.Syntax("typescript", tree_sitter_typescript.language_typescript()),
-    "tsx": sitter.Syntax("tsx", tree_sitter_typescript.language_tsx()),
+    "ts": sitter.Syntax(
+        "typescript", tree_sitter_typescript.language_typescript(), ("statement_block",)
+    ),
+    "tsx": sitter.Syntax("tsx", tree_sitter_typescript.language_tsx(), ("statement_block",)),
 }
 
 
@@ -807,8 +809,7 @@ def extract_typescript(tree: Tree) -> AppMap:
                 loads,
             )
         )
-    result.sort(key=lambda m: (m.name != ROOT, m.name))
-    return AppMap(tuple(result), tuple(sorted(skipped, key=lambda s: s.file)))
+    return sitter.app_map(result, skipped)
 
 
 def export_uses(tree: Tree, app_map: AppMap) -> dict[tuple[str, str], Use]:

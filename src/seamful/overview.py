@@ -219,6 +219,9 @@ def _build(
         ],
         "shapes": shape_rows,
         "ignored": _ignored(project, layout, declared, app_map) if live and read else [],
+        "read_around": [
+            {"file": r.file, "line": r.line, "part": r.part} for r in app_map.read_around
+        ],
         "outside_code": nopart.groups(project.root, layout, declared, tracked) if read else [],
         "unread_source": nopart.unread(project.root, tracked, layout),
         "outside_pointers": [

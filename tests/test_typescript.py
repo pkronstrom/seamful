@@ -284,6 +284,23 @@ def test_a_file_tree_sitter_cannot_read_is_unreadable(app):
     assert [(u.file, u.part) for u in found.unreadable] == [("src/broken.ts", "broken")]
 
 
+def test_an_error_inside_a_body_is_read_around(app):
+    odd = "export function odd() {\n  const x = (;\n}\n\nexport function even() {}\n"
+    write(app, "src/odd.ts", odd)
+    found = typescript.extract_typescript(Tree(app, LAYOUT))
+    assert found.unreadable == ()
+    assert [(u.file, u.part) for u in found.read_around] == [("src/odd.ts", "odd")]
+    assert {"odd", "even"} <= {s.name for s in found.module("odd").symbols}
+
+
+def test_a_body_that_swallows_a_declaration_is_unreadable(app):
+    odd = "export function start() {\n  const x = 1;\nexport function later() {}\n"
+    write(app, "src/odd.ts", odd)
+    found = typescript.extract_typescript(Tree(app, LAYOUT))
+    assert [(u.file, u.part) for u in found.unreadable] == [("src/odd.ts", "odd")]
+    assert found.read_around == ()
+
+
 def test_check_and_view(agreed, run):
     manifest = agreed / ".seamful/manifest.toml"
     text = manifest.read_text()

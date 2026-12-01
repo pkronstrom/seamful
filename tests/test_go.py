@@ -280,6 +280,27 @@ def test_a_file_tree_sitter_cannot_read_is_unreadable(app):
     assert [(u.file, u.part) for u in found.unreadable] == [("store/broken.go", "store")]
 
 
+def test_an_error_inside_a_body_is_read_around(app):
+    write(app, "store/odd.go", "package store\n\nfunc Odd() {\n\tx := (\n}\n\nfunc Even() {}\n")
+    found = go.extract(Tree(app, LAYOUT))
+    assert found.unreadable == ()
+    assert [(u.file, u.line, u.part) for u in found.read_around] == [("store/odd.go", 4, "store")]
+    assert {"Odd", "Even"} <= {s.name for s in found.module("store").symbols}
+
+
+def test_a_body_that_swallows_a_declaration_is_unreadable(app):
+    write(app, "store/odd.go", "package store\n\nfunc Start() {\nfunc Exported(x int) {}\n")
+    found = go.extract(Tree(app, LAYOUT))
+    assert [(u.file, u.part) for u in found.unreadable] == [("store/odd.go", "store")]
+    assert found.read_around == ()
+
+
+def test_map_says_what_was_read_around_a_parse_error(agreed, run):
+    write(agreed, "store/odd.go", "package store\n\nfunc Odd() {\n\tx := (\n}\n")
+    code, out, err = run("map")
+    assert "Read around a parse error: store/odd.go line 4 (store)." in out, out + err
+
+
 def test_several_commands_are_one_entry_point(app):
     write(app, "cmd/admin/main.go", "package main\n\nfunc main() {}\n")
     found = go.extract(Tree(app, LAYOUT))

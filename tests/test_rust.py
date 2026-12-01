@@ -290,6 +290,20 @@ def test_a_file_tree_sitter_cannot_read_is_unreadable(app):
     assert [(u.file, u.part) for u in found.unreadable] == [("src/store/broken.rs", "store")]
 
 
+def test_an_error_inside_a_body_is_read_around(app):
+    write(app, "src/store/odd.rs", "pub fn odd() {\n    let x = (;\n}\n\npub fn even() {}\n")
+    found = rust.extract(Tree(app, LAYOUT))
+    assert found.unreadable == ()
+    assert [(u.file, u.part) for u in found.read_around] == [("src/store/odd.rs", "store")]
+
+
+def test_a_body_that_swallows_a_declaration_is_unreadable(app):
+    write(app, "src/store/odd.rs", "pub fn start() {\n    let x = 1;\npub fn exported() {}\n")
+    found = rust.extract(Tree(app, LAYOUT))
+    assert [(u.file, u.part) for u in found.unreadable] == [("src/store/odd.rs", "store")]
+    assert found.read_around == ()
+
+
 def test_a_new_part_is_a_module(agreed, run):
     append(agreed, BONES, '\n[parts.audit]\npurpose = "Says who changed what"\n')
     assert run("agree", "audit")[0] == 0, run("check")[1]

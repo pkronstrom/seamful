@@ -24,7 +24,7 @@ from seamful.extract.sitter import line as _line
 from seamful.extract.sitter import nodes as _nodes
 from seamful.extract.sitter import text as _text
 
-SYNTAX = sitter.Syntax("rust", tree_sitter_rust.language())
+SYNTAX = sitter.Syntax("rust", tree_sitter_rust.language(), ("block",))
 BESIDE = {"target", "tests", "benches", "examples"}  # folders of a crate that are no source
 EVERY = ("dependencies", "dev-dependencies", "build-dependencies")
 FILE_WRITES = {("fs", "write"), ("File", "create"), ("File", "create_new")}

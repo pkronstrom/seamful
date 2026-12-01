@@ -19,7 +19,7 @@ from seamful.extract.sitter import line as _line
 from seamful.extract.sitter import nodes as _nodes
 from seamful.extract.sitter import text as _text
 
-SYNTAX = sitter.Syntax("go", tree_sitter_go.language())
+SYNTAX = sitter.Syntax("go", tree_sitter_go.language(), ("block",))
 SKIPPED = {"testdata", "vendor"}  # folders the go tool skips, beside those starting with . or _
 FILE_WRITES = {"os": {"WriteFile", "Create", "CreateTemp", "OpenFile"}, "io/ioutil": {"WriteFile"}}
 WRITE_FLAGS = re.compile(r"\bO_(WRONLY|RDWR|APPEND|CREATE|TRUNC)\b")

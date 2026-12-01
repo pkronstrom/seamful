@@ -202,6 +202,16 @@ def ignored(data: dict) -> list[str]:
     ]
 
 
+def read_around(data: dict) -> list[str]:
+    """A line for each file read around a parse error inside a body: what is inside the
+    broken expression may be missed."""
+    return [
+        f"  Read around a parse error: {r['file']} line {r['line']} "
+        f"({ENTRY_POINT if r['part'] == ROOT else r['part']})."
+        for r in data["read_around"]
+    ]
+
+
 def who_imports_whom(data: dict) -> list[str]:
     """`Who imports whom`: a line for each part that imports another or names it in a
     string, the parts in the order of the bones and then by name; nothing when none does."""
