@@ -17,6 +17,7 @@ LANGUAGES = {
     "typescript": "seamful.extract.typescript",
     "go": "seamful.extract.go",
     "rust": "seamful.extract.rust",
+    "swift": "seamful.extract.swift",
 }
 
 

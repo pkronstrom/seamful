@@ -827,3 +827,54 @@ def imported_packages(root: Path, files: list[Path]) -> set[str]:
         parsed = _parse(path, path.relative_to(root).as_posix())
         found |= {module for module, _, _ in _imports(parsed)} if parsed is not None else set()
     return found
+
+
+class Swift(sitter.Language):
+    """The Swift language: a part is a SwiftPM target; it offers its public names; a
+    `@testable import` of another part's internal names is a private reach."""
+
+    name = "swift"
+    title = "Swift"
+    described_by = "doc comment"
+    suffixes = (".swift",)
+    test_marker = "`@Test`, or `func test…` in an `XCTestCase`"
+
+    def is_source(self, path: str) -> bool:
+        return _is_source(path)
+
+    def use_test(self, folder: str, use: str) -> str:
+        """A use case crosses targets, so its test is in the test target for them:
+        `Tests/UseTests/AddItemTests.swift`."""
+        name = "".join(word[:1].upper() + word[1:] for word in re.split(r"[-_\s]+", use))
+        return f"{folder.rstrip('/')}/{name}Tests.swift"
+
+    def holds_test(self, text: str) -> bool:
+        if re.search(r"^\s*@Test\b", text, re.M):
+            return True
+        return "XCTestCase" in text and bool(re.search(r"^\s*func test\w*\(", text, re.M))
+
+    def new_part(self, tree: Tree, name: str, purpose: str) -> dict[str, str]:
+        """A target added to the manifest the app hangs from, with its first file; a
+        package of its own when that manifest lists no targets as written."""
+        file = tree.layout.get("package_file", MANIFEST)
+        manifest = tree.root / file
+        text = manifest.read_text(encoding="utf-8") if manifest.is_file() else ""
+        written = re.search(r"\btargets:\s*\[", text)
+        source = f"/// {purpose}\n"
+        if written is None:
+            package = (
+                "// swift-tools-version: 5.9\nimport PackageDescription\n\n"
+                f'let package = Package(\n    name: "{name}",\n'
+                f'    products: [.library(name: "{name}", targets: ["{name}"])],\n'
+                f'    targets: [.target(name: "{name}")]\n)\n'
+            )
+            return {f"{name}/{MANIFEST}": package, f"{name}/Sources/{name}/{name}.swift": source}
+        home = os.path.relpath(os.path.dirname(os.path.normpath(file)) or ".", tree.module_root)
+        added = (
+            text[: written.end()] + f'\n        .target(name: "{name}"),' + text[written.end() :]
+        )
+        at = "" if home == "." else f"{home}/"
+        return {f"{at}{MANIFEST}": added, f"{at}Sources/{name}/{name}.swift": source}
+
+
+LANGUAGE = Swift(globals())

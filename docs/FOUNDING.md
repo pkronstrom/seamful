@@ -1,6 +1,6 @@
 # Seamful: founding document
 
-Status: version 0.1.0. It reads Python, TypeScript, Go and Rust apps. Everything in this
+Status: version 0.1.0. It reads Python, TypeScript, Go, Rust and Swift apps. Everything in this
 document describes what is built, except the section
 [Planned and not built](#planned-and-not-built).
 
@@ -628,7 +628,7 @@ shapes. `check` fails when a file a recipe created is gone. Nothing removes a re
   commit, and the parts each agreed change touched come from the files it changed,
   in one git call. Agreed bones in an older language count as nothing agreed, and
   `view --at` such a commit fails and says so.
-- **Python, TypeScript, Go and Rust are read,** each by the reader its language recipe
+- **Python, TypeScript, Go, Rust and Swift are read,** each by the reader its language recipe
   names (see "Languages" in [REFERENCE.md](REFERENCE.md)). Source in other languages is
   counted and listed by `seamful map`. A pointer in such a file is read, and attaches when the file sits in
   a part's folder. Such source makes no parts and no interface.

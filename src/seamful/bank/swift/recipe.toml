@@ -1,0 +1,23 @@
+name = "swift"
+role = "language"
+
+[params]
+root = "."  # the folder that holds the app's packages and the app's own code
+package_file = "Package.swift"  # from root: the manifest the app hangs from; its .package(path:) lead to the rest
+use_tests = "Tests/UseTests"  # the folder of the test target that holds the use cases' tests
+
+[commands]
+test = { run = ["swift", "test"], when = "Package.swift:targets" }
+
+[layout]
+language = "swift"
+module_root = "{root}"
+package_file = "{root}/{package_file}"
+use_tests = "{use_tests}"
+dependencies = "{root}/{package_file}:dependencies"
+always_used = []  # products imported as a module of another name
+
+[[shape]]
+name = "interfaces"
+file = "interfaces.txt"
+produce = "builtin:swift-interfaces"

@@ -81,10 +81,11 @@ Out:
 - **Tests** are told by path alone, since `is_source` is given only a path: a file under
   a folder named `Tests` or ending in `Tests` (SwiftPM's `Tests/<name>Tests/`, Xcode's
   `RunletUITests/`). A test target whose path does not match is reported as unsupported.
-- **The entry point** (ROOT) is the Swift files under the module root that are in no
-  package's folder and are not tests (for runlet, the Xcode app shell), and the files of
-  each `executableTarget`, as Go's `package main` folders are the entry point. It may use
-  any part.
+- **The entry point** (ROOT) is the Swift source in no target (for runlet, the Xcode
+  app shell; scripts too), and the files of each `executableTarget`, as Go's
+  `package main` folders are the entry point. It may use any part. Source in no target
+  under a graph package's source roots (`Sources/`, …), and source in a package outside
+  the graph, is nobody's.
 - **Dependencies** are the products the graph's non-test targets name from remote
   packages (`.package(url:)`). A product only test targets name is a test dependency, as
   Rust's dev-dependencies are: never in `dependencies`, and never `unused`. A product is taken to be imported under its own name
@@ -163,11 +164,11 @@ Out:
 
 ## A new part
 
-`new_part` writes a one-target package: `<Name>/Package.swift` with one `.target`, and
-`<Name>/Sources/<Name>/<Name>.swift` holding the purpose as a `///` comment, as the Rust
-reader writes a crate. Until a manifest in the graph depends on it with
-`.package(path:)`, or the target is moved into a package of the graph, it is not read;
-the guide tells the agent to wire it in at once.
+`new_part` adds `.target(name: "<Name>")` to the `package_file` manifest's `targets: [`
+and writes `Sources/<Name>/<Name>.swift` beside it, holding the purpose as a `///`
+comment, so `agree`, which reads the tree again, finds the part at once. When that
+manifest lists no targets as written, it writes a one-target package of its own instead,
+which the agent wires in with `.package(path:)`.
 
 ## Parse errors inside a body (all tree-sitter readers)
 

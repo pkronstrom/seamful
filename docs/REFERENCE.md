@@ -355,6 +355,7 @@ its loads by name. The `seam:` pointers are read the same in every language.
 | TypeScript (`typescript`) | a file or folder directly under `src` (`--param root=` names another); a folder's `index.ts`, or what its `package.json` points at, is its face; `src/index.ts` is the entry point | what its face exports | importing a file inside another part's folder past its face |
 | Go (`go`) | a package: a folder under the folder of `go.mod` (`--param root=` names another) holding `.go` files beside its tests, named by its path (`internal/tui`); the `package main` folders are the entry point | its capitalised names | importing an `internal/` package from outside the tree of its parent |
 | Rust (`rust`) | in a workspace, a member crate, named by its path (`crates/sim`); in one crate, a top-level module (`src/store.rs` or `src/store/`), with `lib.rs`, `main.rs` and `src/bin/` the entry point; `--param unit=crate\|module` chooses, else `Cargo.toml` does | `pub` items; a module also offers what its crate sees (`pub(crate)`) | a path through a module its parent keeps private |
+| Swift (`swift`) | a SwiftPM `.target` in the package graph `--param package_file=` starts (default `Package.swift`), named by its module (`Store`); the code in no target and each executable target are the entry point | `public`, `open` and `package` declarations | a `@testable import` that uses another part's `internal` names, but from the part's own test target |
 
 TypeScript is read with tree-sitter, with no Node needed. `.ts`, `.tsx`, `.mts` and `.cts`
 are source and `.d.ts` is not; `*.test.ts`, `*.spec.ts`, `__tests__/` and the layout's
@@ -415,8 +416,42 @@ code. A use case's
 test is `tests/<name, - as _>.rs`, an integration test that `cargo test` runs; it holds a
 test when it has a `#[test]`.
 
+Swift is read with tree-sitter, with no Swift toolchain needed. The package graph is the
+manifest `package_file` names and every manifest its `.package(path:)` dependencies lead
+to; a package it does not reach is not read. A manifest is read as written: a target whose
+name or path is computed, or that narrows its files with `sources:` or `exclude:`, is
+`unreadable` on its manifest line. A part's files are under its `path:`, or
+`Sources/<name>` (or `Source`, `src`, `srcs`), or `Sources/` itself in a package of one
+target; C targets, system libraries, binaries, plugins and macros are no parts. Code in
+no target is the entry point's, but under a package's source roots, or in a package
+outside the graph, where it is nobody's. A file under a folder named `Tests` or ending in
+`Tests` is a test. `import Store` takes the names `Store` offers that the file uses. A part
+offers its `public`, `open` and `package` functions, types with their public members (of
+its extensions too, and of extensions of other types under that type's name), typealiases
+and values; a signature is the declaration up to its body on one line, a stored
+property's its written type without its initial value; a description is the first sentence
+of the `///` or `/** */` comment above, and a part's purpose the comment at the top of the
+file named after it. Dependencies are the products the graph's non-test targets name from
+remote packages, imported under their name, for `unused-dependency`; any other import is
+the system's. A `@testable import` that uses another part's `internal` names is a private
+reach, but from the test target named `<Part>Tests` or the one whose only local dependency
+is the part. What starts the app: a `@main` type, each executable target's `main.swift`,
+and the `perform()` of an `AppIntent` (or a protocol whose name ends in `Intent`), the
+`appShortcuts` of an `AppShortcutsProvider` and the `run()` of a `ParsableCommand`. Plain
+writes are `.write(to:)`, `createFile`, `FileHandle(forWritingTo:)` or `(forUpdating:)`,
+and `execute`, `statement`, `prepare`, `sqlite3_exec` and `sqlite3_prepare*` given a
+statement that changes what is stored. A use case's test is
+`<use_tests>/<UseName>Tests.swift` in one test target; it holds a test with an `@Test`, or a
+`func test…` in an `XCTestCase`. A new part is a `.target` added to the `package_file`
+manifest.
+
+Every reader that uses tree-sitter reads a file whose parse errors all sit inside function
+bodies, with no `}` missing: what it declares is intact. `map` names each such file and
+the line, since a use or a write inside the broken expression may be missed. Any other
+parse error makes the file `unreadable`.
+
 Python only, for now: `seamful map --use <name> --draft` and the path `map --use` follows
-from a `seam: use` pointer (TypeScript, Go and Rust print that this is not available yet), the dry
+from a `seam: use` pointer (TypeScript, Go, Rust and Swift print that this is not available yet), the dry
 run's line on which parameters of a function changed, and stubs (`stub-unfilled`).
 
 ## Commands

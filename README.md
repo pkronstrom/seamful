@@ -12,7 +12,7 @@ bones change only through one labelled `agree:` commit that you said yes to.
 
 - **Deterministic.** The CLI never calls a model. The agent skill brings the judgment; the
   tool brings the facts.
-- **Python, TypeScript, Go and Rust**, read with tree-sitter.
+- **Python, TypeScript, Go, Rust and Swift**, read with tree-sitter.
 - **New or existing apps.** Start from an empty folder, or put an app you already have onto
   its bones and pay down what does not fit over time.
 

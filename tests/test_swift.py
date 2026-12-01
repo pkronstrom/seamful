@@ -2,11 +2,13 @@
 and write, what starts the app, and the commands on top of it, on a small app under
 fixtures/swiftapp."""
 
+import json
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import write
+from conftest import BONES, append, write
 
 from seamful import weight
 from seamful.errors import SeamfulError
@@ -237,3 +239,139 @@ def test_what_starts_the_app(app):
 def test_definitions_are_the_functions_and_types_of_a_file(app):
     spans = swift.definitions(app / "Packages/StoreKit/Sources/Store.swift")
     assert {first for first, _, _ in spans} >= {6, 10, 15}
+
+
+# ---------- the commands, on an adopted app ----------
+
+PURPOSES = {"Report": "The weekly report", "Store": "Keeps the items", "Web": "Serves the shop"}
+USE = """
+[uses.add-item]
+story = "I add an item and the shop keeps it."
+steps = ["adds: an item", "sees: it kept"]
+"""
+
+
+def _commit(root: Path) -> None:
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "the app"], cwd=root, check=True)
+
+
+def _without_legacy(root: Path) -> None:
+    manifest = root / "Package.swift"
+    lines = manifest.read_text().splitlines(keepends=True)
+    manifest.write_text("".join(line for line in lines if '"Legacy"' not in line))
+
+
+def _no_commands(root: Path) -> None:
+    manifest = root / ".seamful/manifest.toml"
+    manifest.write_text(manifest.read_text().replace('test = ["swift", "test"]\n', ""))
+
+
+@pytest.fixture
+def adopted(repo, run):
+    shutil.copytree(APP, repo, dirs_exist_ok=True)
+    _without_legacy(repo)
+    _commit(repo)
+    assert run("init")[0] == 0
+    code, out, err = run("add", "swift", "--adopt")
+    assert code == 0, err
+    return out
+
+
+@pytest.fixture
+def agreed(adopted, repo, run):
+    text = (repo / BONES).read_text()
+    for name, purpose in PURPOSES.items():
+        text = text.replace(
+            f'[parts.{name}]\npurpose = ""', f'[parts.{name}]\npurpose = "{purpose}"'
+        )
+    (repo / BONES).write_text(text + USE)
+    write(
+        repo, "Tests/UseTests/AddItemTests.swift", "import Testing\n\n@Test func addsAnItem() {}\n"
+    )
+    _no_commands(repo)
+    code, out, err = run("agree", "first shape")
+    assert code == 0, out + err
+    return repo
+
+
+def test_dependencies_are_read_through_the_layout(app):
+    # normalised, as weight.normalise does for every language
+    assert weight.dependencies(weight.reader(app), LAYOUT) == ["argumentparser", "collections"]
+
+
+def test_adopt_drafts_the_parts_with_their_uses(adopted, repo):
+    assert "Drafted 3 parts" in adopted
+    text = (repo / BONES).read_text()
+    assert '[parts.Web]\npurpose = ""\nuses = ["Report", "Store"]' in text
+    assert 'test = ["swift", "test"]' in (repo / ".seamful/manifest.toml").read_text()
+
+
+def test_map_shows_the_parts_and_what_is_worth_a_look(agreed, run):
+    code, out, _ = run("map")
+    assert code == 0
+    assert "Read around a parse error: Sources/Report/Report.swift line 11 (Report)." in out
+    data = json.loads(run("map", "--json")[1])
+    warnings = {(f["code"], f["subject"]) for f in data["findings"] if f["severity"] == "warn"}
+    assert ("test-reach", "Report") in warnings
+    assert ("unused-export", "Web: route") in warnings
+    assert ("unused-export", "Report: weekly") not in warnings  # Web routes through it
+    assert not any(code == "unused-dependency" for code, _ in warnings)
+
+
+def test_map_lists_what_starts_the_app(agreed, run):
+    rows = [" ".join(line.split()) for line in run("map", "--entries")[1].splitlines()[1:]]
+    assert "the entry point ShopApp App/ShopApp.swift:4 @main —" in rows
+    assert "the entry point main Sources/shop/main.swift:1 the shop command —" in rows
+    assert any(row.startswith("the entry point AddItemIntent.perform") for row in rows)
+
+
+def test_the_dry_run_says_what_changed(agreed, run):
+    append(agreed, "Sources/Web/Web.swift", "\n/// Counts.\npublic func count() -> Int { 0 }\n")
+    code, out, _ = run("agree", "--dry-run")
+    assert code == 0
+    assert "  [Web]\n  + count() -> Int" in out
+
+
+def test_a_use_case_test_is_a_swift_test(agreed, run):
+    assert swift.LANGUAGE.use_test("Tests/UseTests", "add-item") == (
+        "Tests/UseTests/AddItemTests.swift"
+    )
+    assert swift.LANGUAGE.holds_test("import Testing\n\n@Test func adds() {}\n")
+    assert swift.LANGUAGE.holds_test(
+        "import XCTest\nfinal class A: XCTestCase {\n    func testAdds() {}\n}\n"
+    )
+    assert not swift.LANGUAGE.holds_test("import Testing\n\nfunc helper() {}\n")
+    write(agreed, "Tests/UseTests/AddItemTests.swift", "import Testing\n")
+    assert "use case add-item has no test" in run("check")[1]
+
+
+def test_drafting_a_path_is_not_there_yet(agreed, run):
+    code, _, err = run("map", "--use", "add-item", "--draft")
+    assert code != 0 and "following calls is not available for Swift yet" in err
+
+
+def test_a_new_part_joins_the_package_file(agreed, run):
+    append(agreed, BONES, '\n[parts.Pay]\npurpose = "Takes the payments"\n')
+    assert run("agree", "pay")[0] == 0, run("check")[1]
+    assert (agreed / "Sources/Pay/Pay.swift").read_text() == "/// Takes the payments\n"
+    assert '.target(name: "Pay")' in (agreed / "Package.swift").read_text()
+
+
+def test_a_target_that_narrows_its_files_fails_check(repo, run):
+    shutil.copytree(APP, repo, dirs_exist_ok=True)
+    _commit(repo)
+    assert run("init")[0] == 0
+    assert run("add", "swift", "--adopt")[0] == 0
+    _no_commands(repo)
+    code, out, _ = run("check")
+    assert code != 0
+    assert "Package.swift is not valid Swift (line 24)" in out and "Legacy" in out
+
+
+def test_check_and_view(agreed, run):
+    code, out, _ = run("check")
+    assert code == 0, out
+    page = agreed.parent / "view.html"
+    assert run("view", "--no-open", "--out", str(page))[0] == 0
+    assert "serves the shop" in page.read_text().lower()
