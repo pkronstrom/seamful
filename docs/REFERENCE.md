@@ -356,6 +356,7 @@ its loads by name. The `seam:` pointers are read the same in every language.
 | Go (`go`) | a package: a folder under the folder of `go.mod` (`--param root=` names another) holding `.go` files beside its tests, named by its path (`internal/tui`); the `package main` folders are the entry point | its capitalised names | importing an `internal/` package from outside the tree of its parent |
 | Rust (`rust`) | in a workspace, a member crate, named by its path (`crates/sim`); in one crate, a top-level module (`src/store.rs` or `src/store/`), with `lib.rs`, `main.rs` and `src/bin/` the entry point; `--param unit=crate\|module` chooses, else `Cargo.toml` does | `pub` items; a module also offers what its crate sees (`pub(crate)`) | a path through a module its parent keeps private |
 | Swift (`swift`) | a SwiftPM `.target` in the package graph `--param package_file=` starts (default `Package.swift`), named by its module (`Store`); the code in no target and each executable target are the entry point | `public`, `open` and `package` declarations | a `@testable import` that uses another part's `internal` names, but from the part's own test target |
+| Bash (`bash`) | a script or a folder of scripts under the root (`--param root=` names another), named without `.sh` or `.bash` | a program its dispatched commands, a library its functions | calling a function that starts with `_` of a library it sources |
 
 TypeScript is read with tree-sitter, with no Node needed. `.ts`, `.tsx`, `.mts` and `.cts`
 are source and `.d.ts` is not; `*.test.ts`, `*.spec.ts`, `__tests__/` and the layout's
@@ -445,13 +446,34 @@ statement that changes what is stored. A use case's test is
 `func test…` in an `XCTestCase`. A new part is a `.target` added to the `package_file`
 manifest.
 
+Bash is read with tree-sitter, with no shell needed. A script is a `.sh` or `.bash` file, or a
+file with no suffix whose `#!` line names bash or sh; `.bats` files and the layout's tests
+folder hold tests. There is no entry point: every script is in a part. A script with a `#!`
+line is a program, which offers the literal arms of the `case "$1"` it dispatches by, at its
+top level or in a function its top level calls, written `command <name>` in the interfaces
+file; one without is a library, which offers its functions, those starting with `_` apart,
+each with `()` and the comment above it. A part uses another by sourcing it or running it
+through a path from the script's own folder: `$(dirname "$0")`, `${BASH_SOURCE%/*}`,
+`$BATS_TEST_DIRNAME`, or a variable or function of the file that holds one, followed by a
+literal path. Sourcing takes the functions the file calls; running or naming a script takes
+its path. A path that goes on with a variable past a folder, or names a folder, is a load by
+name of the part at that folder. A path from the working folder or `PATH` is not followed,
+and a program found there is no dependency: bash has none. Calling another part's `_name`
+is a private reach. What starts the tool: each program no other part runs or loads by name,
+and the commands it dispatches. Plain writes are a redirect with `>`, `>>`, `&>` or `>|`, and
+`tee` given a file; not to `/dev/…`, a file descriptor or a variable set from `mktemp`. A
+part's purpose is the comment block at the top of its first script. A use case's test is
+`<use_tests>/<name>.bats`; it holds a test with an `@test`. A new part is a library,
+`<name>.sh`: a file written by `agree` gets no mode to run. Not read: what a program reads
+from its environment, and a script with no suffix outside the root.
+
 Every reader that uses tree-sitter reads a file whose parse errors all sit inside function
 bodies, with no `}` missing: what it declares is intact. `map` names each such file and
 the line, since a use or a write inside the broken expression may be missed. Any other
 parse error makes the file `unreadable`.
 
 Python only, for now: `seamful map --use <name> --draft` and the path `map --use` follows
-from a `seam: use` pointer (TypeScript, Go, Rust and Swift print that this is not available yet), the dry
+from a `seam: use` pointer (TypeScript, Go, Rust, Swift and bash print that this is not available yet), the dry
 run's line on which parameters of a function changed, and stubs (`stub-unfilled`).
 
 ## Commands

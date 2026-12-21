@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# tool -- sends a note through a plugin. It keeps a log.
+#
+# Plugin contract: argv the note; exit 0 when sent.
+
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+plugins="$here/plugins"
+# shellcheck source=lib/text.sh
+source "$here/lib/text.sh"
+
+log() { echo "$*" >> "$HOME/.tool.log"; }
+
+main() {
+  case "${1:-}" in
+    # Sends a note through the plugin named.
+    send)
+      "$plugins/$2" "$(shout "$(_trim "$3")")" 2>&1
+      log sent ;;
+    list|ls) ls "$plugins" ;;
+    -h|--help) echo "usage: tool send PLUGIN NOTE" >&2 ;;
+    *) exit 2 ;;
+  esac
+}
+
+scratch="$(mktemp)"
+echo started > "$scratch"
+echo quiet > /dev/null
+main "$@"

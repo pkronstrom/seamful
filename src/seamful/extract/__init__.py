@@ -18,6 +18,7 @@ LANGUAGES = {
     "go": "seamful.extract.go",
     "rust": "seamful.extract.rust",
     "swift": "seamful.extract.swift",
+    "bash": "seamful.extract.bash",
 }
 
 

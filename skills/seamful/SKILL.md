@@ -16,7 +16,7 @@ seamful map      # the parts, what does not fit, what to look at, the next step
 ```
 
 If the tool is missing, tell the person and install it with
-`uv tool install git+https://github.com/pkronstrom/seamful`. It reads Python, TypeScript, Go, Rust and Swift; how each maps
+`uv tool install git+https://github.com/pkronstrom/seamful`. It reads Python, TypeScript, Go, Rust, Swift and bash; how each maps
 to parts is in `seamful recipes <language>`. Do not read seamful's source: what you need is in this
 folder, in the commented `.seamful/bones.toml`, and in what the tool prints.
 

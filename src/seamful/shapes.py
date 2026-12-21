@@ -22,7 +22,7 @@ def interface_line(kind: str, name: str, signature: str, entry: bool = False) ->
     """A symbol as the interfaces file writes it: no description, no stub marker. An
     `entry` is called from outside the code, not by another part: its name is recorded
     and its parameters are not."""
-    if kind in ("class", "type"):
+    if kind in ("class", "type", "command"):
         return f"{kind} {name}"
     is_async = signature.startswith("async ")
     signature = ENTRY if entry else signature.removeprefix("async ")

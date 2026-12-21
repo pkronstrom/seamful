@@ -1,0 +1,20 @@
+name = "bash"
+role = "language"
+
+[params]
+root = "."  # the folder that holds the tool's scripts: each script and folder of them is a part
+
+[commands]
+format = ["shfmt", "-d", "{root}"]
+test = ["bats", "--allow-empty-suite", "-r", "{root}"]
+
+[layout]
+language = "bash"
+module_root = "{root}"
+tests = "tests"
+use_tests = "tests/uses"
+
+[[shape]]
+name = "interfaces"
+file = "interfaces.txt"
+produce = "builtin:bash-interfaces"

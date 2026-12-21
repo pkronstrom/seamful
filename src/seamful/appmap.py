@@ -13,7 +13,7 @@ ROOT_FILES = ("__init__.py", "__main__.py")
 @dataclass(frozen=True)
 class Symbol:
     name: str  # "add_task", or "Store.add" for a public method, "Task.title" for a field
-    kind: str  # "function" | "class" | "method" | "field"
+    kind: str  # "function" | "class" | "method" | "field"; "command" a program dispatches
     signature: (
         str  # "(title: str, done: bool = False) -> Task"; ": str" for a field; "" for a class
     )
